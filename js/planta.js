@@ -142,9 +142,15 @@ async function pantallaDia(vista, dia, cat) {
 
   async function cargar() {
     lista.replaceChildren(el("div", { class: "cargando" }, "Cargando producción…"));
-    const [datos, { lotes, prop }] = await Promise.all([st.cargarOF(), st.lotesDelDia(dia)]);
+    const [datos, { lotes, prop }, cercanos] = await Promise.all([st.cargarOF(), st.lotesDelDia(dia), st.lotesRango(st.sumarDias(dia, -5), st.sumarDias(dia, 5))]);
     const excluir = (o) => (CONFIG.of.excluirPlanta || []).some((p) => (o.codigo || "").toUpperCase().startsWith(p.toUpperCase()));
-    const ofs = (datos.ofs || []).filter((o) => o.fecha === dia && !excluir(o));
+    // El día de la app es la fecha de producción REAL (la que ratifica Calidad
+    // en el lote). Se muestran las órdenes con esa fecha en Odoo y también las
+    // que tienen un lote ratificado en este día aunque Odoo diga otra fecha.
+    const conLoteHoy = new Set(lotes.map((l) => prop && l[prop]).filter(Boolean));
+    const ofs = (datos.ofs || []).filter((o) => !excluir(o) && (o.fecha === dia || conLoteHoy.has(o.of)));
+    // Lotes de estas órdenes ratificados en OTRO día (para avisar en la tarjeta).
+    const enOtroDia = (o) => cercanos.filter((l) => prop && l[prop] === o.of && st.diaISO(l.Fechadeproducci_x00f3_n) !== dia);
     const edad = datos.generado ? (Date.now() - new Date(datos.generado).getTime()) / 3600000 : null;
     clear(estadoOdoo);
     estadoOdoo.append(`Producción del ${st.fmtDia(dia)} · ${ofs.length} ${ofs.length === 1 ? "orden" : "órdenes"} de Odoo`);
@@ -158,7 +164,7 @@ async function pantallaDia(vista, dia, cat) {
     for (const o of ofs) {
       const suyos = lotes.filter((l) => prop && (l[prop] || "") === o.of);
       suyos.forEach((l) => usados.add(l));
-      lista.appendChild(tarjetaOF(o, suyos, porCodigo(o.codigo), dia, cargar));
+      lista.appendChild(tarjetaOF(o, suyos, porCodigo(o.codigo), dia, cargar, enOtroDia(o)));
     }
     if (!ofs.length && !datos.error)
       lista.appendChild(el("div", { class: "vacio chico" }, "Odoo no tiene órdenes de fabricación con esta fecha de producción."));
@@ -172,7 +178,7 @@ async function pantallaDia(vista, dia, cat) {
   cargar();
 }
 
-function tarjetaOF(o, lotes, prod, dia, recargar) {
+function tarjetaOF(o, lotes, prod, dia, recargar, otrosDias = []) {
   const nuevo = (dividir) => formLote({ of: o, prod, dia, dividir, lotes, recargar });
   return el("article", { class: `orden of-card ${lotes.length ? "con-lote" : "sin-lote"}` }, [
     el("div", { class: "of-cab" }, [
@@ -180,6 +186,8 @@ function tarjetaOF(o, lotes, prod, dia, recargar) {
         el("strong", { class: "orden-prov" }, `${o.codigo} · ${o.producto}`),
         el("span", { class: "orden-fecha" }, `${o.of} · ${st.fmtKg(o.cantidad)} ${o.unidad} · ${o.estado}${o.lote_odoo ? ` · lote en Odoo: ${o.lote_odoo}` : ""}`),
         !prod ? el("span", { class: "sin-rango" }, "Producto sin rangos en el catálogo de liberación") : null,
+        o.fecha !== dia ? el("span", { class: "orden-fecha fecha-ratificada" }, `Fecha de producción en Odoo: ${st.fmtDia(o.fecha)} · Calidad la ratificó al ${st.fmtDia(dia)}`) : null,
+        ...otrosDias.map((l) => el("a", { class: "orden-fecha fecha-ratificada", href: `#/planta/${st.diaISO(l.Fechadeproducci_x00f3_n)}` }, `Lote ${l.Title}: producción ratificada al ${st.fmtDia(st.diaISO(l.Fechadeproducci_x00f3_n))} → ver ese día`)),
       ]),
       el(
         "div",
@@ -274,6 +282,19 @@ async function formLote({ of, prod, dia, dividir = false, lotes = [], lote = nul
   const codigo = el("input", { type: "text", value: editando ? lote.Title : sugerido, placeholder: "Código de lote", autocomplete: "off" });
   const elab = el("input", { type: "date", value: elabInicial });
   const cad = el("input", { type: "date", value: editando ? st.diaISO(lote.field_3) : "" });
+  // Fecha de producción REAL (Calidad la ratifica o la cambia; Odoo propone).
+  const prodInicial = editando ? st.diaISO(lote.Fechadeproducci_x00f3_n) : dia;
+  const fprod = el("input", { type: "date", value: prodInicial });
+  const notaProd = el("p", { class: "nota" });
+  const pintarNotaProd = () => {
+    const odoo = of?.fecha;
+    notaProd.textContent =
+      fprod.value && odoo && fprod.value !== odoo
+        ? `Odoo dice ${st.fmtDia(odoo)}: el lote y sus paradas quedan en la producción del ${st.fmtDia(fprod.value)}.`
+        : `Ratifica la fecha real de producción${odoo ? ` (Odoo: ${st.fmtDia(odoo)})` : ""}. Es la que va en el registro y con la que se filtra la app.`;
+  };
+  fprod.addEventListener("input", pintarNotaProd);
+  pintarNotaProd();
   const vida = el("div", { class: "nota" });
   const ref = previo?.field_2 && previo?.field_3 ? Math.round((new Date(previo.field_3) - new Date(previo.field_2)) / 86400000) : null;
   const meses = (dias) => (dias / 30.44).toFixed(1).replace(".0", "");
@@ -308,7 +329,8 @@ async function formLote({ of, prod, dia, dividir = false, lotes = [], lote = nul
       el("label", { class: "campo" }, [el("span", { class: "campo-label" }, dividir ? "Fecha de elaboración (de este lote)" : "Fecha de elaboración"), elab]),
       el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Fecha de caducidad"), cad]),
     ]),
-    el("p", { class: "nota" }, `El lote queda en la producción del ${st.fmtDia(dia)}. La fecha de elaboración puede ser otra: corrígela si no coincide.`),
+    el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Fecha de producción (real)"), fprod]),
+    notaProd,
     vida,
     btn,
   ]);
@@ -326,8 +348,21 @@ async function formLote({ of, prod, dia, dividir = false, lotes = [], lote = nul
       if (!ok) return;
     }
     btn.disabled = true;
-    if (editando) await st.editarLote(lote, { codigo: c, fechaElab: elab.value, fechaCad: cad.value });
-    else await st.crearLote({ codigo: c, of: of?.of, fechaProduccion: dia, fechaElab: elab.value, fechaCad: cad.value, catId: prod?.ID });
+    if (!fprod.value) return (btn.disabled = false), toast("Indica la fecha de producción real", "err");
+    if (editando && fprod.value !== prodInicial && !(await confirmar("Cambiar fecha de producción", `El lote ${lote.Title} y sus paradas pasan a la producción del ${st.fmtDia(fprod.value)}. Queda constancia del cambio.`, { si: "Cambiar fecha" }))) return (btn.disabled = false);
+    try {
+      if (editando) await st.editarLote(lote, { codigo: c, fechaElab: elab.value, fechaCad: cad.value, fechaProduccion: fprod.value });
+      else await st.crearLote({ codigo: c, of: of?.of, fechaProduccion: fprod.value, fechaElab: elab.value, fechaCad: cad.value, catId: prod?.ID });
+    } catch (e) {
+      btn.disabled = false;
+      return toast("No se pudo guardar: " + e.message, "err");
+    }
+    if (fprod.value !== dia) {
+      h.cerrar();
+      toast(`Lote ${c} guardado en la producción del ${st.fmtDia(fprod.value)}`);
+      setTimeout(() => (location.hash = `#/planta/${fprod.value}`), 600);
+      return;
+    }
     h.cerrar();
     toast(editando ? "Lote actualizado" : `Lote ${c} asignado`);
     setTimeout(recargar, 600);

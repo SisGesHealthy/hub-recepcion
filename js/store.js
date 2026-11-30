@@ -1212,8 +1212,54 @@ export async function crearLote({ codigo, of, fechaProduccion, fechaElab, fechaC
   return campos;
 }
 
-export async function editarLote(lote, { codigo, fechaElab, fechaCad }) {
-  await encolar({ tipo: "update", lista: "lotes", id: lote.ID, campos: { Title: codigo, field_2: diaASP(fechaElab), field_3: diaASP(fechaCad) } });
+// fechaProduccion: la REAL que ratifica Calidad (puede diferir de la de Odoo).
+// Si cambia y el lote ya tiene paradas, sus paradas pasan a esa fecha también
+// (queda constancia en Solicitudes de modificación).
+export async function editarLote(lote, { codigo, fechaElab, fechaCad, fechaProduccion }) {
+  const campos = { Title: codigo, field_2: diaASP(fechaElab), field_3: diaASP(fechaCad) };
+  const antes = diaISO(lote.Fechadeproducci_x00f3_n);
+  const cambiaFecha = fechaProduccion && fechaProduccion !== antes;
+  let paradas = [];
+  if (cambiaFecha) {
+    paradas = await soloDeEsteLote(lote, await registrosCrudosDeLote(lote));
+    campos.Fechadeproducci_x00f3_n = diaASP(fechaProduccion);
+  }
+  await encolar({ tipo: "update", lista: "lotes", id: lote.ID, campos });
+  const nuevoTitulo = codigo !== lote.Title;
+  for (const p of paradas) {
+    const c = { Fecha_produccion: diaASP(fechaProduccion), ...(nuevoTitulo ? { Title: codigo } : {}) };
+    await encolar({ tipo: "update", lista: "registros", id: p.ID, campos: c });
+  }
+  if (cambiaFecha) {
+    const Title = nuevoCodigo();
+    await encolar({
+      tipo: "add",
+      lista: "solicitudes",
+      clave: [["Title", "eq", Title]],
+      campos: {
+        Title, Modulo: "planta", Lista: "lotes", ItemID: lote.ID,
+        Referencia: `Lote ${lote.Title} · fecha de producción`,
+        Cambios: JSON.stringify([{ campo: "Fechadeproducci_x00f3_n", etiqueta: "Fecha de producción", antes, despues: fechaProduccion }]),
+        Resumen: `Fecha de producción: ${antes.split("-").reverse().join("/")} → ${fechaProduccion.split("-").reverse().join("/")}${paradas.length ? ` (y sus ${paradas.length} paradas)` : ""}`,
+        Justificacion: "Fecha de producción real ratificada por Calidad (la de Odoo era otra).",
+        Solicitante: usuario?.nombre || "", SolicitanteCorreo: usuario?.correo || "", Estado: "Aprobada",
+        Resolutor: usuario?.nombre || usuario?.correo || "", FechaResolucion: new Date().toISOString(), Directa: true,
+      },
+    });
+  }
+}
+
+// Lotes de un rango de fechas de producción (para ubicar las órdenes de Odoo
+// cuyos lotes Calidad ratificó en otro día).
+export async function lotesRango(desde, hasta) {
+  try {
+    return await api.items("lotes", {
+      where: [["Fechadeproducci_x00f3_n", "ge", new Date(diaASP(desde))], ["Fechadeproducci_x00f3_n", "lt", new Date(diaASP(sumarDias(hasta, 1)))]],
+      top: 1000,
+    });
+  } catch {
+    return [];
+  }
 }
 
 export async function listarLotes() {
