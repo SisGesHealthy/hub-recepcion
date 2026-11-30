@@ -226,6 +226,8 @@ export const CONFIG = {
     // Órdenes que NO se liberan en Calidad - Planta (prefijo del código de
     // producto): PTEXP = encartonado de exportación (cajas), no es producto en proceso.
     excluirPlanta: ["PTEXP"],
+    // Ídem en Control de pesos (REP- = reprocesos; PTEXP = cajas de exportación).
+    excluirPesos: ["PTEXP", "REP-"],
   },
   // Aviso si el neto recibido se aleja de lo programado más que esto.
   toleranciaCantidad: 0.1,

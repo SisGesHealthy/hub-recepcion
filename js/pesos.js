@@ -15,6 +15,9 @@ import { toast, hoja, confirmar, vacio, comprimirFoto, aNumero } from "./ui.js";
 const esAdmin = () => st.getUsuario()?.accesos.includes("config");
 const num = (v, u) => (v === null || v === undefined ? "—" : `${String(Math.round(v * 100) / 100).replace(".", ",")} ${u}`);
 
+// Órdenes / productos que no se pesan aquí (CONFIG.of.excluirPesos).
+const excluidoPesos = (codigo) => (CONFIG.of.excluirPesos || []).some((p) => (codigo || "").toUpperCase().startsWith(p.toUpperCase()));
+
 export async function render(vista, resto) {
   if (resto[0] === "parametros") return esAdmin() ? parametros(vista) : vacio(vista, "Solo Sistemas administra los parámetros de peso.");
   if (resto[0] === "visita") return pantallaVisita(vista, resto[1]);
@@ -71,7 +74,7 @@ async function pantallaDia(vista, dia) {
   );
 
   const [datos, params, controles, clienteDe] = await Promise.all([st.cargarOF(), st.parametrosPeso(), st.controlesDelDia(dia), clientePorCodigo()]);
-  const ofs = (datos.ofs || []).filter((o) => o.fecha === dia && !/^REP-/i.test(o.codigo));
+  const ofs = (datos.ofs || []).filter((o) => o.fecha === dia && !excluidoPesos(o.codigo));
   // Días más antiguos que la exportación de Odoo (60 días): las OF se rearman
   // desde los controles guardados, así el histórico nunca se pierde.
   for (const c of controles)
@@ -128,7 +131,7 @@ async function pantallaDia(vista, dia) {
 // salen del catálogo de Odoo (productos terminados con lista de materiales).
 async function controlManual(dia) {
   const [datos, params, cat] = await Promise.all([st.cargarOF(), st.parametrosPeso(), st.catalogo()]);
-  const productos = datos.productos || [];
+  const productos = (datos.productos || []).filter((p) => !excluidoPesos(p.codigo));
   if (!productos.length) return toast("Aún no llega el catálogo de productos de Odoo (se actualiza cada hora). Intenta más tarde.", "err");
   // Cliente por producto: el del catálogo de liberación y los que lo compraron en Odoo.
   const clienteCat = (codigo) => cat.find((c) => (c.Title || "").trim().toUpperCase() === codigo.toUpperCase())?.field_2 || "";
@@ -636,7 +639,7 @@ async function parametros(vista) {
   // Productos conocidos: catálogo de liberación + órdenes de Odoo recientes.
   const productos = new Map();
   for (const c of cat) if (c.Title) productos.set(c.Title.toUpperCase(), { codigo: c.Title, producto: c.field_1 || "", cliente: c.field_2 || "" });
-  for (const o of datos.ofs || []) if (o.codigo && !/^REP-/i.test(o.codigo)) productos.set(o.codigo.toUpperCase(), { ...(productos.get(o.codigo.toUpperCase()) || {}), codigo: o.codigo, producto: o.producto, of: o });
+  for (const o of datos.ofs || []) if (o.codigo && !excluidoPesos(o.codigo)) productos.set(o.codigo.toUpperCase(), { ...(productos.get(o.codigo.toUpperCase()) || {}), codigo: o.codigo, producto: o.producto, of: o });
 
   // Agrupar por presentación.
   const grupos = new Map();
