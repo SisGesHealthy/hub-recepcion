@@ -485,7 +485,7 @@ async function pantallaLote(vista, id, prodDe) {
   }
 
   async function cargar() {
-    const [srv, pend, sols] = await Promise.all([st.registrosDeLote(lote), st.paradasPendientes(lote.Title), st.solicitudesPendientes("planta").catch(() => [])]);
+    const [srv, pend, sols] = await Promise.all([st.registrosDeLote(lote), st.paradasPendientes(lote), st.solicitudesPendientes("planta").catch(() => [])]);
     solPend = new Map(sols.filter((x) => x.Lista === "registros").map((x) => [x.ItemID, x]));
     paradas = [...srv, ...pend];
     for (const p of paradas) extras.set(p, p.pendiente ? Object.fromEntries(Object.entries(cols).map(([k, prop]) => [k, prop ? p[prop] ?? null : null])) : await st.extrasDe(p));

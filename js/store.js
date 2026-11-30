@@ -228,9 +228,12 @@ async function conPendientes(rows) {
   return rows.map((r) => ops.filter((o) => o.id === r.ID).reduce((acc, o) => ({ ...acc, ...o.campos }), r));
 }
 
-// Paradas de un lote registradas pero aún en cola.
-export async function paradasPendientes(loteTitle) {
-  return (await idb.getAll("outbox")).filter((o) => o.lista === "registros" && o.campos?.Title === loteTitle).map((o) => ({ ...o.campos, pendiente: true }));
+// Paradas de un lote registradas pero aún en cola (mismo lote Y producto).
+export async function paradasPendientes(lote) {
+  const cod = await codDeLote(lote);
+  return (await idb.getAll("outbox"))
+    .filter((o) => o.lista === "registros" && o.tipo === "add" && o.campos?.Title === lote.Title && (!cod || !o.campos.COD_Producto || String(o.campos.COD_Producto).trim() === cod))
+    .map((o) => ({ ...o.campos, pendiente: true }));
 }
 
 // Aplica en la copia local un cambio que todavía está en la cola.
@@ -1166,6 +1169,7 @@ export async function crearLote({ codigo, of, fechaProduccion, fechaElab, fechaC
   };
   const clave = [["Title", "eq", codigo], ["Fechadeproducci_x00f3_n", "eq", new Date(diaASP(fechaProduccion))]];
   if (prop && of) clave.push([prop, "eq", of]);
+  if (catId) clave.push(["Producto_x002d_CODId", "eq", catId]); // mismo código de lote, otro producto
   await encolar({ tipo: "add", lista: "lotes", clave, campos });
   return campos;
 }
@@ -1197,10 +1201,8 @@ export async function listarLotes() {
 export const esAdministrador = () => !!usuario && usuario.correo === CONFIG.administrador && !usuario.verComo;
 
 export async function paradasParaEliminar(lote) {
-  const where = [["Title", "eq", lote.Title]];
-  const f = lote.Fechadeproducci_x00f3_n;
-  if (f) where.push(["Fecha_produccion", "ge", new Date(diaASP(diaISO(f)))], ["Fecha_produccion", "lt", new Date(diaASP(sumarDias(diaISO(f), 1)))]);
-  return api.items("registros", { where, orderby: "ID asc", top: 500 }); // sin red: falla (no se borra a medias)
+  // sin red: falla (no se borra a medias)
+  return soloDeEsteLote(lote, await registrosCrudosDeLote(lote));
 }
 
 export async function eliminarLote(lote, paradas, justificacion) {
@@ -1227,12 +1229,37 @@ export async function eliminarLote(lote, paradas, justificacion) {
   await kv.set("cache:lotes", cache.filter((l) => l.ID !== lote.ID));
 }
 
+// Código de producto (catálogo.Ordenamiento = Registros.COD_Producto) del lote.
+export async function codDeLote(lote) {
+  if (!lote?.Producto_x002d_CODId) return null;
+  const p = (await catalogo()).find((c) => c.ID === lote.Producto_x002d_CODId);
+  return p?.Ordenamiento ? String(p.Ordenamiento).trim() : null;
+}
+
+// Dos productos pueden compartir el código de lote (ej. L3312615 para la pulpa de
+// guayaba y la de maracuyá): las paradas de un lote son las de su código, su
+// fecha de producción Y su producto. Si ese día no hay otro lote con el mismo
+// código, se toman todas (paradas antiguas sin producto siguen apareciendo).
+async function soloDeEsteLote(lote, rows) {
+  const f = lote.Fechadeproducci_x00f3_n;
+  const where = [["Title", "eq", lote.Title]];
+  if (f) where.push(["Fechadeproducci_x00f3_n", "ge", new Date(diaASP(diaISO(f)))], ["Fechadeproducci_x00f3_n", "lt", new Date(diaASP(sumarDias(diaISO(f), 1)))]);
+  const hermanos = (await api.items("lotes", { where, top: 50 })).filter((l) => l.ID !== lote.ID);
+  if (!hermanos.length) return rows;
+  const cod = await codDeLote(lote);
+  return rows.filter((r) => String(r.COD_Producto || "").trim() === (cod || ""));
+}
+
+async function registrosCrudosDeLote(lote) {
+  const where = [["Title", "eq", lote.Title]];
+  const f = lote.Fechadeproducci_x00f3_n;
+  if (f) where.push(["Fecha_produccion", "ge", new Date(diaASP(diaISO(f)))], ["Fecha_produccion", "lt", new Date(diaASP(sumarDias(diaISO(f), 1)))]);
+  return api.items("registros", { where, orderby: "ID asc", top: 500 });
+}
+
 export async function registrosDeLote(lote) {
   try {
-    const where = [["Title", "eq", lote.Title]];
-    const f = lote.Fechadeproducci_x00f3_n;
-    if (f) where.push(["Fecha_produccion", "ge", new Date(diaASP(diaISO(f)))], ["Fecha_produccion", "lt", new Date(diaASP(sumarDias(diaISO(f), 1)))]);
-    return await api.items("registros", { where, orderby: "ID asc", top: 500 });
+    return await soloDeEsteLote(lote, await registrosCrudosDeLote(lote));
   } catch {
     return [];
   }
@@ -1326,6 +1353,7 @@ export async function registrarParada(lote, prod, v) {
     else faltan.push(CONFIG.registrosExtra[k]);
   }
   const clave = [["Title", "eq", lote.Title], ["field_1", "eq", v.parada], ["Repeticion", "eq", !!v.repeticion], ["Fecha_produccion", "eq", new Date(lote.Fechadeproducci_x00f3_n)]];
+  if (prod?.Ordenamiento) clave.push(["COD_Producto", "eq", prod.Ordenamiento]); // mismo código de lote, otro producto
   if (cols.numRep && v.extra?.numRep) clave.push([cols.numRep, "eq", v.extra.numRep]);
   await encolar({ tipo: "add", lista: "registros", clave, campos });
   await kv.set("ultimoResponsablePlanta", v.responsable);
@@ -1515,13 +1543,19 @@ export async function reporteLiberaciones(desde, hasta) {
     columnasRegistros(),
   ]);
   const ex = (r, k) => (cols[k] ? r[cols[k]] ?? null : null);
-  const loteDe = (r) => lotes.find((l) => l.Title === r.Title && diaISO(l.Fechadeproducci_x00f3_n) === diaISO(r.Fecha_produccion)) || null;
+  const loteDe = (r) => {
+    const cands = lotes.filter((l) => l.Title === r.Title && diaISO(l.Fechadeproducci_x00f3_n) === diaISO(r.Fecha_produccion));
+    if (cands.length < 2) return cands[0] || null;
+    const p = prodDe(r);
+    return cands.find((l) => (l.Producto_x002d_CODId || null) === (p?.ID || null)) || cands[0];
+  };
   const prodDe = (r) => cat.find((c) => (c.Ordenamiento || "").trim() === (r.COD_Producto || "").trim()) || null;
 
   // Orden: fecha de producción, lote, parada, repetición.
   regs.sort((a, b) =>
     (diaISO(a.Fecha_produccion) || "").localeCompare(diaISO(b.Fecha_produccion) || "") ||
     (a.Title || "").localeCompare(b.Title || "") ||
+    String(a.COD_Producto || "").localeCompare(String(b.COD_Producto || "")) ||
     (a.field_1 || 0) - (b.field_1 || 0) ||
     (a.Repeticion ? 1 : 0) - (b.Repeticion ? 1 : 0) ||
     (ex(a, "numRep") || 0) - (ex(b, "numRep") || 0) ||
@@ -1531,7 +1565,7 @@ export async function reporteLiberaciones(desde, hasta) {
   // T–Y "mediciones no liberadas": en la última medición de cada parada, cuántas
   // anteriores de esa misma parada salieron fuera de rango en cada parámetro.
   const grupos = {};
-  for (const r of regs) (grupos[`${r.Title}|${diaISO(r.Fecha_produccion)}|${r.field_1}`] ||= []).push(r);
+  for (const r of regs) (grupos[`${r.COD_Producto || ""}|${r.Title}|${diaISO(r.Fecha_produccion)}|${r.field_1}`] ||= []).push(r);
   const noLib = new Map();
   for (const g of Object.values(grupos)) {
     if (g.length < 2) continue;
