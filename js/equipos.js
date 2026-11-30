@@ -733,8 +733,8 @@ function avatar(p, clase = "") {
 
 // Selector: operadores de producción en orden por apellido, con foto; marca
 // quién registró ingreso hoy en Hub Asistencia. "Solo en planta" filtra.
-function selectorPersonas(dia, iniciales = []) {
-  const elegidas = new Set(iniciales);
+function selectorPersonas(dia, iniciales = [], { alCambiar = () => {} } = {}) {
+  let elegidas = iniciales instanceof Set ? iniciales : new Set(iniciales);
   const buscar = el("input", { type: "search", class: "obs eq-buscar", placeholder: "Buscar por apellido o nombre…" });
   const filtro = el("div", { class: "opts" });
   const grilla = el("div", { class: "eq-ops" }, el("small", { class: "nota" }, "Cargando operadores…"));
@@ -757,7 +757,7 @@ function selectorPersonas(dia, iniciales = []) {
     for (const p of visibles) {
       const on = elegidas.has(p.corto);
       grilla.appendChild(
-        el("button", { type: "button", class: `eq-op ${on ? "on" : ""} ${p.enPlanta ? "" : "fuera"}`, onclick: () => (on ? elegidas.delete(p.corto) : elegidas.add(p.corto), pintar()) }, [
+        el("button", { type: "button", class: `eq-op ${on ? "on" : ""} ${p.enPlanta ? "" : "fuera"}`, onclick: () => (on ? elegidas.delete(p.corto) : elegidas.add(p.corto), pintar(), alCambiar()) }, [
           avatar(p),
           el("span", { class: "eq-op-txt" }, [el("b", {}, p.apellidos), el("small", {}, p.nombres), el("small", { class: `eq-op-est ${p.enPlanta ? "si" : ""}` }, p.manual ? "agregado" : p.enPlanta ? `● en planta${p.ingreso ? ` desde ${st.fmtHora(p.ingreso)}` : ""}` : "sin marcación hoy")]),
           on ? el("span", { class: "eq-op-check" }, "✓") : null,
@@ -773,6 +773,7 @@ function selectorPersonas(dia, iniciales = []) {
     elegidas.add(n);
     otro.value = "";
     pintar();
+    alCambiar();
   };
   agregarOtro.addEventListener("click", sumar);
   otro.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), sumar()));
@@ -787,7 +788,15 @@ function selectorPersonas(dia, iniciales = []) {
     if (asis.error) aviso.appendChild(el("div", { class: "aviso" }, asis.error));
     pintar();
   });
-  return { nodo: el("div", {}, [aviso, el("div", { class: "eq-sel-filtros" }, [buscar, filtro]), resumenSel, grilla, el("div", { class: "eq-otro" }, [otro, agregarOtro])]), valor: () => [...elegidas] };
+  return {
+    nodo: el("div", {}, [aviso, el("div", { class: "eq-sel-filtros" }, [buscar, filtro]), resumenSel, grilla, el("div", { class: "eq-otro" }, [otro, agregarOtro])]),
+    valor: () => [...elegidas],
+    // Cambia el conjunto que se está editando (otro equipo).
+    usar: (conjunto) => {
+      elegidas = conjunto;
+      pintar();
+    },
+  };
 }
 
 // ---------------- pantalla del producto ----------------
@@ -1017,7 +1026,7 @@ async function detalle(vista, id) {
     const conPiezas = (e) => e.area !== "otros";
     const zonasPend = l.areas.filter((a) => a !== "otros" && CONFIG.limpieza.zonas.some((z) => !ZONA_OK(l.zonas?.[a]?.[z])));
     return [
-      { n: 1, t: "Quién limpia", d: "Toca los equipos (o la casilla del área) y luego 👥 Personas.", pend: l.equipos.filter((e) => !e.personas.length && clave(e) !== "ok"), accion: "personas", txt: "sin personas" },
+      { n: 1, t: "Quién limpia", d: "Marca los equipos y en 👥 Personas elige quién limpió CADA uno.", pend: l.equipos.filter((e) => !e.personas.length && clave(e) !== "ok"), accion: "personas", txt: "sin personas" },
       { n: 2, t: "Piezas al desarmar", d: "Con los equipos marcados, 🔩 Piezas → Estado inicial.", pend: l.equipos.filter((e) => conPiezas(e) && !e.piezas?.inicial), accion: "piezas", txt: "sin estado inicial" },
       { n: 3, t: "Medición", d: "Marca TODOS los equipos que tienen la misma lectura y registra el valor una sola vez en 🧪 Medición.", pend: l.equipos.filter((e) => ["limpiando", "rehacer"].includes(clave(e))), accion: "medicion", txt: "por medir", hecho: l.equipos.length > 0 && l.equipos.every((e) => clave(e) === "ok") },
       { n: 4, t: "Cierre", d: `🔩 Piezas → Estado final${zonasPend.length ? `, y toca Pisos/Paredes en ${zonasPend.map(nombreArea).join(", ")}` : ""}.`, pend: l.equipos.filter((e) => conPiezas(e) && clave(e) === "ok" && !e.piezas?.final), accion: "piezas", txt: "sin estado final", extra: zonasPend.length, hecho: registroCompleto(l) },
@@ -1071,25 +1080,73 @@ async function detalle(vista, id) {
     );
   }
 
+  // Personas POR EQUIPO: arriba los equipos marcados (pestañas); las personas
+  // que se tocan van solo al equipo activo. "Mismas que <anterior>" copia a
+  // propósito, nunca se aplica a todos sin que lo pidan.
   function asignarPersonas() {
     const eqs = elegidos();
-    const comunes = eqs[0].personas.filter((p) => eqs.every((e) => e.personas.includes(p)));
-    const selector = selectorPersonas(l.dia, comunes);
-    const btn = el("button", { class: "btn btn-verde btn-xl" }, "Asignar");
-    const h = hoja("¿Quién limpia?", [listaEquipos(eqs), el("p", { class: "nota" }, "Puedes elegir varias personas. La hora de inicio de cada equipo se registra con su primera asignación."), selector.nodo, el("div", { style: "height:10px" }), btn], { ancho: 720 });
+    const corto = (n) => operadorDe(n)?.corto || n; // registros viejos guardaron el nombre completo
+    const mapa = new Map(eqs.map((e) => [e.id, new Set(e.personas.map(corto))]));
+    let i = 0;
+    const tabs = el("div", { class: "eq-tabs" });
+    const nav = el("div", { class: "eq-tab-nav" });
+    const titulo = el("div", { class: "eq-tab-tit" });
+    const selector = selectorPersonas(l.dia, mapa.get(eqs[0].id), { alCambiar: () => (pintarTabs(), pintarNav()) });
+    const ir = (k) => {
+      i = k;
+      selector.usar(mapa.get(eqs[i].id));
+      pintarTabs();
+      pintarNav();
+    };
+    function pintarTabs() {
+      clear(tabs);
+      eqs.forEach((e, k) => {
+        const n = mapa.get(e.id).size;
+        tabs.appendChild(el("button", { type: "button", class: `eq-tab ${k === i ? "on" : ""} ${n ? "lleno" : ""}`, onclick: () => ir(k) }, [el("b", {}, e.nombre), el("small", {}, n ? `${n} persona${n > 1 ? "s" : ""}` : "sin personas")]));
+      });
+    }
+    function pintarNav() {
+      clear(titulo);
+      titulo.append("Personas para ", el("b", {}, `${eqs[i].nombre} · ${nombreArea(eqs[i].area)}`), eqs.length > 1 ? ` (${i + 1} de ${eqs.length})` : "");
+      clear(nav);
+      const prev = i > 0 ? eqs[i - 1] : null;
+      if (prev && mapa.get(prev.id).size)
+        nav.appendChild(el("button", { type: "button", class: "btn btn-sec btn-sm", onclick: () => (mapa.set(eqs[i].id, new Set(mapa.get(prev.id))), ir(i)) }, `Mismas que ${prev.nombre}`));
+      if (i < eqs.length - 1) nav.appendChild(el("button", { type: "button", class: "btn btn-azul btn-sm", onclick: () => ir(i + 1) }, `Siguiente: ${eqs[i + 1].nombre} →`));
+    }
+    pintarTabs();
+    pintarNav();
+    const btn = el("button", { class: "btn btn-verde btn-xl" }, "Guardar");
+    const h = hoja(
+      "¿Quién limpió cada equipo?",
+      [
+        eqs.length > 1 ? el("p", { class: "nota" }, "Toca un equipo y elige sus personas; cada equipo tiene las suyas. La hora de inicio de cada equipo se registra con su primera asignación.") : el("p", { class: "nota" }, "La hora de inicio se registra con la primera asignación."),
+        eqs.length > 1 ? tabs : null,
+        titulo,
+        selector.nodo,
+        nav,
+        el("div", { style: "height:10px" }),
+        btn,
+      ].filter(Boolean),
+      { ancho: 760 }
+    );
     btn.addEventListener("click", async () => {
-      const quienes = selector.valor();
-      if (!quienes.length) return toast("Elige al menos una persona.", "err");
       const ahora = new Date().toISOString();
+      const cambios = [];
       for (const e of eqs) {
-        e.personas = quienes;
-        if (!e.inicio) e.inicio = ahora;
+        const nuevas = [...mapa.get(e.id)];
+        if (nuevas.join("|") === e.personas.join("|")) continue;
+        cambios.push(`${e.nombre}: ${nuevas.length ? nuevas.join(", ") : "sin personas"}`);
+        e.personas = nuevas;
+        if (nuevas.length && !e.inicio) e.inicio = ahora;
       }
-      cambio(`${quienes.join(", ")} → ${eqs.map((e) => e.nombre).join(", ")}`);
+      if (!cambios.length) return h.cerrar();
+      const sinNadie = eqs.filter((e) => !e.personas.length);
+      cambio(`Personas · ${cambios.join(" · ")}`);
       await persistir(l);
       sel.clear();
       h.cerrar();
-      toast("Personas asignadas");
+      toast(sinNadie.length ? `Guardado · faltan personas en ${sinNadie.map((e) => e.nombre).join(", ")}` : "Personas guardadas");
       pintar();
     });
   }
