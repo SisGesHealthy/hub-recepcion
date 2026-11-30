@@ -827,7 +827,7 @@ async function detalle(vista, id) {
       });
       return s;
     };
-    const an = el("select", { class: "dias" }, [el("option", { value: "" }, "Elegir…"), ...CONFIG.responsablesPlanta.map((n) => el("option", { value: n }, n))]);
+    const an = el("select", { class: "dias" }, [el("option", { value: "" }, "Elegir…"), ...CONFIG.responsablesPlanta.filter((n) => !/^producci[oó]n\s*:/i.test(n)).map((n) => el("option", { value: n }, n))]);
     an.value = analista;
     an.addEventListener("change", async () => {
       analista = an.value;
