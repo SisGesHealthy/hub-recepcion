@@ -69,7 +69,7 @@ const ordenArea = (id) => {
   const i = CONFIG.limpieza.areas.findIndex((a) => a.id === id);
   return i < 0 ? 99 : i;
 };
-const nuevoEquipo = (area, nombre) => ({ id: idEquipo(area, nombre), nombre, area, personas: [], inicio: null, hisopados: [] });
+const nuevoEquipo = (area, nombre) => ({ id: idEquipo(area, nombre), nombre, area, personas: [], inicio: null, piezas: null, hisopados: [] });
 
 // Áreas de la ruta de la OF (centros de trabajo de Odoo).
 function areasDeRuta(centros) {
@@ -143,6 +143,30 @@ function pedirEquipoNuevo(area) {
     setTimeout(() => input.focus(), 60);
   });
 }
+
+// Semana ISO del día (como "SEMANA" de la hoja).
+function semanaISO(dia) {
+  const d = new Date(`${dia}T12:00:00Z`);
+  const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7);
+}
+
+// Lote de la OF: el que asignó Calidad - Planta (lista Lotes, columna de la OF) o el de Odoo.
+async function loteDeOF(of) {
+  try {
+    const { lotes, prop } = await st.lotesDelDia(of.fecha);
+    const xs = [...new Set(lotes.filter((x) => prop && x[prop] === of.of).map((x) => x.Title).filter(Boolean))];
+    if (xs.length) return xs.join(" / ");
+  } catch (e) {
+    console.warn("Lote de la OF:", e);
+  }
+  return of.lote_odoo || "";
+}
+
+const iniciales = (n) => String(n || "").split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join("");
+// ✓ todo bien · ✗ alguna pieza con novedad · — sin registrar
+const marcaPiezas = (r) => (!r ? "—" : Object.values(r.v || {}).includes("✗") ? "✗" : "✓");
 
 // ======================= estado y cálculos =======================
 
@@ -219,10 +243,32 @@ function indicadoresDia(limpiezas) {
     corte,
     cambio: cambiosListos.length ? tiempoUnion(cambiosListos) : null,
     cambios: limpiezas.filter((l) => l.tipo === "Cambio de sabor").length,
-    estado: !r.length ? "—" : r.every((x) => x.l.liberacion) ? "OK" : "Pendiente",
+    estado: !r.length ? "—" : r.every((x) => registroCompleto(x.l)) ? "OK" : "Pendiente",
   };
 }
 const textoArranque = (k) => (k.arranqueEnCurso ? "En curso" : fmtDur(k.arranque));
+
+// Registro completo (columna "Estado de registro de limpieza y control de
+// piezas"): equipos liberados + zonas de cada área liberadas + control de
+// piezas inicial y final de cada equipo.
+const ZONA_OK = (z) => z?.v === "✓";
+function pendientesRegistro(l) {
+  const out = [];
+  const sinLib = l.equipos.filter((e) => estadoEquipo(e).clave !== "ok");
+  if (sinLib.length) out.push(`liberar ${sinLib.map((e) => e.nombre).join(", ")}`);
+  for (const a of l.areas) {
+    if (!l.equipos.some((e) => e.area === a) && a === "otros") continue;
+    const faltan = CONFIG.limpieza.zonas.filter((z) => !ZONA_OK(l.zonas?.[a]?.[z]));
+    if (faltan.length && a !== "otros") out.push(`zonas de ${nombreArea(a)} (${faltan.join(", ").toLowerCase()})`);
+  }
+  const eqs = l.equipos.filter((e) => e.area !== "otros");
+  const sinIni = eqs.filter((e) => !e.piezas?.inicial);
+  const sinFin = eqs.filter((e) => !e.piezas?.final);
+  if (sinIni.length) out.push(`piezas iniciales de ${sinIni.map((e) => e.nombre).join(", ")}`);
+  if (sinFin.length) out.push(`piezas finales de ${sinFin.map((e) => e.nombre).join(", ")}`);
+  return out;
+}
+const registroCompleto = (l) => !!l.liberacion && !pendientesRegistro(l).length;
 
 // Mientras el arranque siga abierto, lo nuevo también es arranque.
 function tipoSugerido(limpiezas) {
@@ -264,7 +310,11 @@ function cabecera(l) {
     Inicio: l.inicio || null,
     Liberacion: l.liberacion || null,
     Estado: l.anulada ? "Anulado" : l.liberacion ? "Liberado" : "En curso",
-    Equipos: JSON.stringify({ origen: l.origen || "", areas: l.areas, equipos: l.equipos.map(({ id, nombre, area, personas, inicio }) => ({ id, nombre, area, personas, inicio })) }),
+    Equipos: JSON.stringify({ origen: l.origen || "", areas: l.areas, zonas: l.zonas || {}, equipos: l.equipos.map(({ id, nombre, area, personas, inicio, piezas }) => ({ id, nombre, area, personas, inicio, piezas: piezas || null })) }),
+    Supervisor1: l.supervisor1 || "",
+    Supervisor2: l.supervisor2 || "",
+    Lote: l.lote || "",
+    RegistroCompleto: registroCompleto(l),
     Cambios: JSON.stringify(l.cambios || []),
     AsignadoPor: l.asignadoPor || "",
     CorreoAsignador: l.correo || "",
@@ -336,11 +386,15 @@ function desdeSP(c, hs) {
     tipo: c.Tipo || "Cambio de sabor",
     origen: j.origen || "",
     areas: j.areas || [...new Set(lista.map((e) => e.area))],
+    zonas: j.zonas || {},
+    supervisor1: c.Supervisor1 || "",
+    supervisor2: c.Supervisor2 || "",
+    lote: c.Lote || "",
     anulada: c.Estado === "Anulado",
     asignadoPor: c.AsignadoPor || "",
     correo: c.CorreoAsignador || "",
     cambios: parseJSON(c.Cambios, []),
-    equipos: lista.map((e) => ({ id: e.id, nombre: e.nombre, area: e.area || "otros", personas: e.personas || [], inicio: e.inicio || null, hisopados: [] })),
+    equipos: lista.map((e) => ({ id: e.id, nombre: e.nombre, area: e.area || "otros", personas: e.personas || [], inicio: e.inicio || null, piezas: e.piezas || null, hisopados: [] })),
   };
   for (const h of hs.filter((x) => x.LimpiezaId === c.Title).sort((a, b) => String(a.Hora).localeCompare(String(b.Hora)))) equipoDeHisopado(l, h).hisopados.push(hisopadoDeSP(h));
   return recalcular(l);
@@ -548,7 +602,11 @@ async function tablero(vista, dia) {
     poner(card,
       el("div", { class: "eq-personas" }, personasDe(l).length ? `🧽 ${personasDe(l).join(", ")}` : "🧽 Sin personas asignadas"),
       l.liberacion
-        ? el("div", { class: "eq-estado ok" }, [el("b", {}, `✓ Liberado ${st.fmtHora(l.liberacion)}`), el("span", {}, `${fmtDurCorta(r.duracion)} · ${r.realizados} medición${r.realizados !== 1 ? "es" : ""}`)])
+        ? el("div", { class: "eq-estado ok" }, [
+            el("b", {}, `✓ Liberado ${st.fmtHora(l.liberacion)}`),
+            el("span", {}, `${fmtDurCorta(r.duracion)} · ${r.realizados} medición${r.realizados !== 1 ? "es" : ""}`),
+            registroCompleto(l) ? el("span", {}, "Registro completo ✓") : el("span", { class: "texto-rojo" }, "Registro pendiente: zonas o control de piezas"),
+          ])
         : el("div", { class: "eq-estado curso" }, [
             el("b", {}, l.inicio ? `Limpiando desde ${st.fmtHora(l.inicio)}` : "Por asignar personas"),
             el("span", {}, porArea.join(" · ")),
@@ -583,6 +641,8 @@ async function abrirLiberacion(of, dia, limpiezasDia, boton) {
   const previa = of ? await liberacionPrevia(of.codigo) : null;
   const ini = equiposIniciales(of, previa);
   const u = st.getUsuario();
+  const sup = (await kv.get("equipos:supervisores", null)) || {};
+  const lote = of ? await loteDeOF(of) : "";
   const l = {
     id: nuevoId("LE"),
     dia,
@@ -593,6 +653,10 @@ async function abrirLiberacion(of, dia, limpiezasDia, boton) {
     tipo: tipoSugerido(limpiezasDia),
     origen: ini.origen,
     areas: ini.areas,
+    zonas: {},
+    supervisor1: sup.s1 || "",
+    supervisor2: sup.s2 || "",
+    lote,
     inicio: null,
     liberacion: null,
     asignadoPor: u.nombre,
@@ -680,7 +744,6 @@ async function detalle(vista, id) {
   const cuerpo = el("div");
   const barra = el("div", { class: "eq-barra-sel" });
   poner(vista, el("a", { class: "volver", href: `#/equipos/${l.dia}` }, "← Liberación de equipos"), cuerpo, barra);
-  pintar();
 
   const reloj = setInterval(() => {
     if (!document.body.contains(cuerpo)) return clearInterval(reloj);
@@ -689,8 +752,12 @@ async function detalle(vista, id) {
   }, 30000);
 
   const usuario = () => st.getUsuario().nombre;
-  const cambio = (texto) => l.cambios.push({ hora: new Date().toISOString(), por: usuario(), texto });
+  // Analista responsable (la cuenta de Calidad es compartida): se recuerda en este equipo.
+  let analista = (await kv.get("equipos:analista", "")) || "";
+  const quien = () => analista || usuario();
+  const cambio = (texto) => l.cambios.push({ hora: new Date().toISOString(), por: quien(), texto });
   const elegidos = () => l.equipos.filter((e) => sel.has(e.id));
+  pintar();
 
   function pintar() {
     for (const k of [...sel]) if (!l.equipos.some((e) => e.id === k)) sel.delete(k);
@@ -716,15 +783,59 @@ async function detalle(vista, id) {
         l.liberacion ? dato("Tiempo de limpieza", fmtDur(r.duracion)) : dato("Equipos liberados", `${r.liberados} de ${r.total}`),
         dato("Mediciones", `${r.realizados} (${r.hisopadosOk} liberadas)`),
       ]),
+      datosHoja(),
       l.liberacion
         ? el("div", { class: "estado estado-verde eq-banner" }, `✓ Equipos liberados a las ${st.fmtHora(l.liberacion)}`)
-        : el("div", { class: "eq-nota-flujo" }, [el("b", {}, l.origen ? `${l.origen}. ` : ""), "Marca equipos y asígnales personas; cuando tengas la lectura, marca los equipos que la comparten y registra la medición."]),
+        : el("div", { class: "eq-nota-flujo" }, [el("b", {}, l.origen ? `${l.origen}. ` : ""), "Marca equipos y asígnales personas; registra el estado inicial de las piezas; cuando tengas la lectura, marca los equipos que la comparten y registra la medición."]),
+      (() => {
+        const pend = pendientesRegistro(l);
+        return pend.length
+          ? el("div", { class: "eq-pend" }, [el("b", {}, "Para completar el registro falta: "), pend.join(" · ")])
+          : el("div", { class: "estado estado-verde eq-banner" }, "✓ Registro completo (equipos, zonas y control de piezas)");
+      })(),
       ...l.areas.map(bloqueArea),
       agregarArea(),
       historial(),
       !l.equipos.some((e) => e.hisopados.length || e.personas.length) ? el("div", { class: "fila-botones izq" }, [el("button", { class: "btn btn-sec rojo", onclick: anular }, "Anular esta liberación")]) : null
     );
     pintarBarra();
+  }
+
+  // Cabecera de la hoja P.PRO.01: semana, lote, supervisores y analista responsable.
+  function datosHoja() {
+    const lote = el("input", { type: "text", class: "obs eq-inp", value: l.lote || "", placeholder: "Lote" });
+    lote.addEventListener("change", async () => {
+      const v = lote.value.trim().replace(/\s+/g, " ");
+      if (v === (l.lote || "")) return;
+      cambio(`Lote: ${l.lote || "—"} → ${v || "—"}`);
+      l.lote = v;
+      await persistir(l);
+    });
+    const selSup = (k) => {
+      const ops = [...new Set([...CONFIG.limpieza.supervisores, l[k]].filter(Boolean))];
+      const s = el("select", { class: "dias" }, [el("option", { value: "" }, "—"), ...ops.map((n) => el("option", { value: n }, n)), el("option", { value: OTRO }, "✎ Otro…")]);
+      s.value = l[k] || "";
+      s.addEventListener("change", async () => {
+        let v = s.value;
+        if (v === OTRO) v = await pedirTexto("Supervisor", "Nombre del supervisor");
+        if (v === OTRO || v === (l[k] || "")) return pintar();
+        cambio(`${k === "supervisor1" ? "Supervisor 1" : "Supervisor 2"}: ${v || "—"}`);
+        l[k] = v;
+        await kv.set("equipos:supervisores", { s1: l.supervisor1 || "", s2: l.supervisor2 || "" });
+        await persistir(l);
+        pintar();
+      });
+      return s;
+    };
+    const an = el("select", { class: "dias" }, [el("option", { value: "" }, "Elegir…"), ...CONFIG.responsablesPlanta.map((n) => el("option", { value: n }, n))]);
+    an.value = analista;
+    an.addEventListener("change", async () => {
+      analista = an.value;
+      await kv.set("equipos:analista", analista);
+      pintar();
+    });
+    const c = (t, n) => el("label", { class: "eq-hoja-campo" }, [el("small", {}, t), n]);
+    return el("div", { class: "eq-hoja" }, [c("Semana", el("b", {}, String(semanaISO(l.dia)))), c("Lote", lote), c("Supervisor 1", selSup("supervisor1")), c("Supervisor 2", selSup("supervisor2")), c("Analista responsable", an)]);
   }
 
   function dato(t, v) {
@@ -756,9 +867,25 @@ async function detalle(vista, id) {
       await persistir(l);
       pintar();
     });
+    // Liberación de área: Pisos / Paredes. Toque: sin registrar → ✓ → ✗ → sin registrar.
+    const zonas = a === "otros" ? null : el("div", { class: "eq-zonas" }, CONFIG.limpieza.zonas.map((z) => {
+      const r = l.zonas?.[a]?.[z];
+      const v = r?.v || "";
+      return el("button", { type: "button", class: `eq-zona ${v === "✓" ? "ok" : v === "✗" ? "mal" : ""}`, title: r ? `${st.fmtHora(r.hora)} · ${r.por}` : "Tocar para liberar", onclick: async () => {
+        const sig = v === "" ? "✓" : v === "✓" ? "✗" : "";
+        l.zonas ||= {};
+        l.zonas[a] ||= {};
+        if (sig) l.zonas[a][z] = { v: sig, hora: new Date().toISOString(), por: quien() };
+        else delete l.zonas[a][z];
+        cambio(`${nombreArea(a)} · ${z}: ${sig === "✓" ? "liberado" : sig === "✗" ? "no liberado" : "sin registrar"}`);
+        await persistir(l);
+        pintar();
+      } }, `${z} ${v || "·"}`);
+    }));
     return el("section", { class: `eq-area ${okAll ? "ok" : ""}` }, [
       el("div", { class: "eq-area-cab" }, [
         el("label", { class: "eq-area-tit" }, [cbArea, el("b", {}, nombreArea(a))]),
+        zonas,
         el("small", {}, [ini ? `Arranque ${st.fmtHora(ini)}` : "", fin ? ` · Liberación ${st.fmtHora(fin)}` : ""].join("") || "Sin iniciar"),
       ]),
       eqs.length ? el("div", { class: "eq-filas" }, eqs.map(filaEquipo)) : el("p", { class: "nota" }, "Sin equipos: agrégalos de la lista."),
@@ -785,6 +912,12 @@ async function detalle(vista, id) {
         el("b", {}, eq.nombre),
         eq.personas.length ? el("small", { class: "eq-quien" }, eq.personas.join(", ")) : null,
         el("small", { class: `eq-est ${e.clave}` }, estadoTxt + (eq.hisopados.length > 1 ? ` · intento ${eq.hisopados.length}` : "")),
+        eq.area === "otros" ? null : el("small", { class: "eq-piezas" }, [
+          "Piezas: ",
+          el("span", { class: `pz ${marcaPiezas(eq.piezas?.inicial) === "✗" ? "mal" : eq.piezas?.inicial ? "ok" : ""}` }, `I ${marcaPiezas(eq.piezas?.inicial)}${eq.piezas?.inicial ? ` ${iniciales(eq.piezas.inicial.por)}` : ""}`),
+          " · ",
+          el("span", { class: `pz ${marcaPiezas(eq.piezas?.final) === "✗" ? "mal" : eq.piezas?.final ? "ok" : ""}` }, `F ${marcaPiezas(eq.piezas?.final)}${eq.piezas?.final ? ` ${iniciales(eq.piezas.final.por)}` : ""}`),
+        ]),
       ])
     );
     if (!eq.hisopados.length && !eq.personas.length) {
@@ -830,6 +963,7 @@ async function detalle(vista, id) {
     poner(barra,
       el("b", { class: "eq-barra-n" }, `${n} equipo${n > 1 ? "s" : ""}`),
       el("button", { class: "btn btn-azul", onclick: asignarPersonas }, "👥 Personas"),
+      el("button", { class: "btn btn-sec", onclick: controlPiezas }, "🔩 Piezas"),
       el("button", { class: "btn btn-verde", onclick: medicion }, "🧪 Medición"),
       el("button", { class: "btn btn-sec btn-sm", onclick: () => (sel.clear(), pintar()) }, "Quitar marca")
     );
@@ -854,6 +988,67 @@ async function detalle(vista, id) {
       sel.clear();
       h.cerrar();
       toast("Personas asignadas");
+      pintar();
+    });
+  }
+
+  // Control de piezas y materiales (estado inicial / final) para los equipos marcados.
+  async function controlPiezas() {
+    const eqs = elegidos().filter((e) => e.area !== "otros");
+    if (!eqs.length) return toast("Esos equipos no llevan control de piezas.", "err");
+    const memoria = (await kv.get("equipos:piezas", {})) || {};
+    let etapa = eqs.some((e) => !e.piezas?.inicial) ? "inicial" : "final";
+    let valores = {};
+    const precargar = () => {
+      const e0 = eqs[0];
+      const base = e0.piezas?.[etapa]?.v || (etapa === "final" ? e0.piezas?.inicial?.v : null) || memoria[e0.id] || {};
+      valores = Object.fromEntries(CONFIG.limpieza.piezas.map((p) => [p.k, base[p.k] || "—"]));
+    };
+    precargar();
+    const seg = el("div", { class: "opts" });
+    const tabla = el("div", { class: "eq-pz-tabla" });
+    const corr = el("input", { type: "text", class: "obs", placeholder: "Correcciones (opcional)" });
+    const pintarSeg = () => {
+      clear(seg);
+      for (const [k, t] of [["inicial", "Estado inicial"], ["final", "Estado final"]])
+        seg.appendChild(el("button", { type: "button", class: `opt ${k === etapa ? "on ok" : ""}`, onclick: () => ((etapa = k), precargar(), pintarSeg(), pintarTabla()) }, t));
+    };
+    const pintarTabla = () => {
+      clear(tabla);
+      for (const p of CONFIG.limpieza.piezas)
+        tabla.appendChild(el("div", { class: "eq-pz-fila" }, [
+          el("span", {}, p.t),
+          el("div", { class: "opts" }, [["✓", "ok", "Bien"], ["✗", "mal", "Novedad"], ["—", "na", "No aplica"]].map(([v, c, t]) =>
+            el("button", { type: "button", class: `opt ${valores[p.k] === v ? `on ${c}` : ""}`, title: t, onclick: () => ((valores[p.k] = v), pintarTabla()) }, v)
+          )),
+        ]));
+    };
+    pintarSeg();
+    pintarTabla();
+    const btn = el("button", { class: "btn btn-verde btn-xl" }, "Guardar");
+    const h = hoja("Control de piezas y materiales", [
+      el("div", { class: "eq-med-eqs" }, eqs.map((e) => el("span", { class: "chip" }, `${e.nombre} · ${nombreArea(e.area)}`))),
+      seg,
+      el("p", { class: "nota" }, "✓ = pieza completa y en buen estado · ✗ = falta o tiene novedad · — = el equipo no la tiene."),
+      tabla,
+      corr,
+      el("div", { style: "height:10px" }),
+      btn,
+    ], { ancho: 560 });
+    btn.addEventListener("click", async () => {
+      if (Object.values(valores).includes("✗") && !corr.value.trim()) return toast("Escribe la corrección para las piezas con novedad.", "err");
+      const r = { v: { ...valores }, hora: new Date().toISOString(), por: quien(), correccion: corr.value.trim() || null };
+      for (const e of eqs) {
+        e.piezas ||= {};
+        e.piezas[etapa] = { ...r, v: { ...r.v } };
+        if (etapa === "inicial") memoria[e.id] = Object.fromEntries(Object.entries(r.v).map(([k, v]) => [k, v === "✗" ? "✓" : v]));
+      }
+      await kv.set("equipos:piezas", memoria);
+      cambio(`Piezas ${etapa}: ${eqs.map((e) => e.nombre).join(", ")}${r.correccion ? ` · ${r.correccion}` : ""}`);
+      await persistir(l);
+      sel.clear();
+      h.cerrar();
+      toast(`Piezas · estado ${etapa} registrado`);
       pintar();
     });
   }
@@ -902,7 +1097,7 @@ async function detalle(vista, id) {
       const hora = new Date().toISOString();
       const grupo = nuevoId("M");
       const nuevos = eqs.map((eq) => {
-        const h1 = { id: nuevoId("H"), grupo, hora, valor, resultado, recomendacion, observacion: obs.value.trim() || null, analista: usuario(), correo: st.getUsuario().correo };
+        const h1 = { id: nuevoId("H"), grupo, hora, valor, resultado, recomendacion, observacion: obs.value.trim() || null, analista: quien(), correo: st.getUsuario().correo };
         eq.hisopados.push(h1);
         return { eq, h: h1, intento: eq.hisopados.length };
       });
@@ -966,19 +1161,36 @@ async function registro(vista) {
       return [st.fmtDia(d), k.realizados, k.aprobados, textoArranque(k), k.estado, fmtDur(k.cambio), k.corte ? st.fmtHora(k.corte) : ""];
     });
     const encDia = ["Fecha", "Cantidad de hisopados de superficie realizados", "Cantidad de hisopados de superficie aprobados", "Tiempo para arranque de planta", "Estado de registro de limpieza y control de piezas", "Tiempo de cambio de sabor", "Hora de arranque (último equipo liberado)"];
-    // Una fila por equipo y medición, como la hoja de planta.
-    const encDet = ["Fecha", "Producto", "Cliente", "OF", "Tipo", "Área", "Hora de arranque", "Hora liberación", "Operadores", "Equipo", "Limpieza y desinfección", "Liberación URL", "Correcciones", "Observación", "Responsable", "Medición"];
+    // Una fila por equipo y medición, con las columnas de la hoja P.PRO.01.
+    const PZ = CONFIG.limpieza.piezas;
+    const encDet = [
+      "Semana", "Fecha", "Producto", "Cliente", "Lote", "Supervisor 1", "Supervisor 2", "OF", "Tipo",
+      "Hora de arranque de proceso", "Hora liberación", "Operadores", "Área",
+      ...CONFIG.limpieza.zonas.map((z) => `Zona ${z}`),
+      "Equipo", "Limpieza y desinfección", "Liberación URL",
+      ...PZ.map((p) => `Inicial ${p.t}`), ...PZ.map((p) => `Final ${p.t}`),
+      "Correcciones", "Observación", "Responsable I", "Responsable F", "Analista medición", "Medición", "Registro completo",
+    ];
     const filasDet = [];
     for (const l of [...ls].reverse())
       for (const a of l.areas)
         for (const eq of l.equipos.filter((e) => e.area === a)) {
-          const base = [st.fmtDia(l.dia), l.producto, l.cliente, l.of || "Sin OF", l.tipo, nombreArea(a), eq.inicio ? st.fmtHora(eq.inicio) : "", "", eq.personas.join(", "), eq.nombre];
-          if (!eq.hisopados.length) filasDet.push([...base, "Pendiente", "", "", "", "", ""]);
-          for (const h of eq.hisopados) {
-            const f = [...base];
-            f[7] = st.fmtHora(h.hora);
-            filasDet.push([...f, LIBERADO(h.resultado) ? "✓" : "✗", h.valor ?? "", h.recomendacion || "", h.observacion || "", h.analista, h.grupo || ""]);
-          }
+          const zonas = CONFIG.limpieza.zonas.map((z) => l.zonas?.[a]?.[z]?.v || "");
+          const pi = PZ.map((p) => eq.piezas?.inicial?.v?.[p.k] || "");
+          const pf = PZ.map((p) => eq.piezas?.final?.v?.[p.k] || "");
+          const corrPz = [eq.piezas?.inicial?.correccion, eq.piezas?.final?.correccion].filter(Boolean);
+          const fila = (h) => [
+            semanaISO(l.dia), st.fmtDia(l.dia), l.producto, l.cliente, l.lote || "", l.supervisor1 || "", l.supervisor2 || "", l.of || "Sin OF", l.tipo,
+            eq.inicio ? st.fmtHora(eq.inicio) : "", h ? st.fmtHora(h.hora) : "", eq.personas.join(", "), nombreArea(a),
+            ...zonas,
+            eq.nombre, h ? (LIBERADO(h.resultado) ? "✓" : "✗") : "Pendiente", h?.valor ?? "",
+            ...pi, ...pf,
+            [h?.recomendacion, ...corrPz].filter(Boolean).join(" · "), h?.observacion || "",
+            eq.piezas?.inicial ? iniciales(eq.piezas.inicial.por) : "", eq.piezas?.final ? iniciales(eq.piezas.final.por) : "",
+            h?.analista || "", h?.grupo || "", registroCompleto(l) ? "OK" : "Pendiente",
+          ];
+          if (!eq.hisopados.length) filasDet.push(fila(null));
+          for (const h of eq.hisopados) filasDet.push(fila(h));
         }
     poner(cuerpo,
       seccion("Método / medición · limpieza y control de piezas", encDia, filasDia, "liberacion_equipos_resumen"),

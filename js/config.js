@@ -86,6 +86,17 @@ export const CONFIG = {
     },
     // Acciones de acceso rápido cuando no se libera.
     recomendaciones: ["Volver a lavar", "Volver a enjuagar", "Lavado total"],
+    // Liberación de área (por área) y control de piezas (estado inicial y final por equipo).
+    zonas: ["Pisos", "Paredes"],
+    piezas: [
+      { k: "tuercas", t: "Tuercas/Tornillos" },
+      { k: "rascadores", t: "Rascadores" },
+      { k: "tamiz", t: "Tamiz/Filtro" },
+      { k: "piston", t: "Pistón" },
+      { k: "cuchillas", t: "Cuchillas" },
+    ],
+    // Supervisores de producción (Supervisor 1 / 2 de la hoja).
+    supervisores: ["Cristian Lita", "Wilson León"],
   },
 
   // Acceso por correo de la cuenta Microsoft con la que se inicia sesión
