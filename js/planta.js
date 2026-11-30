@@ -143,7 +143,8 @@ async function pantallaDia(vista, dia, cat) {
   async function cargar() {
     lista.replaceChildren(el("div", { class: "cargando" }, "Cargando producción…"));
     const [datos, { lotes, prop }] = await Promise.all([st.cargarOF(), st.lotesDelDia(dia)]);
-    const ofs = (datos.ofs || []).filter((o) => o.fecha === dia);
+    const excluir = (o) => (CONFIG.of.excluirPlanta || []).some((p) => (o.codigo || "").toUpperCase().startsWith(p.toUpperCase()));
+    const ofs = (datos.ofs || []).filter((o) => o.fecha === dia && !excluir(o));
     const edad = datos.generado ? (Date.now() - new Date(datos.generado).getTime()) / 3600000 : null;
     clear(estadoOdoo);
     estadoOdoo.append(`Producción del ${st.fmtDia(dia)} · ${ofs.length} ${ofs.length === 1 ? "orden" : "órdenes"} de Odoo`);

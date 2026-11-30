@@ -223,6 +223,9 @@ export const CONFIG = {
     clave: "/sites/EspacioColaborativo/Documentos compartidos/HubRecepcion/clave_of.txt",
     columnaLotes: "OrdenFabricacion", // columna agregada a la lista Lotes
     horasVigencia: 3, // más viejo que esto → aviso "datos de Odoo desactualizados"
+    // Órdenes que NO se liberan en Calidad - Planta (prefijo del código de
+    // producto): PTEXP = encartonado de exportación (cajas), no es producto en proceso.
+    excluirPlanta: ["PTEXP"],
   },
   // Aviso si el neto recibido se aleja de lo programado más que esto.
   toleranciaCantidad: 0.1,
