@@ -686,36 +686,89 @@ function pedirTexto(titulo, placeholder) {
   });
 }
 
-// Selector de personas: quienes marcaron ingreso hoy + escribir otro nombre.
+// Equipos marcados, arriba de cada ventana: etiquetas si son pocos, una línea por área si son muchos.
+function listaEquipos(eqs) {
+  if (eqs.length <= 4) return el("div", { class: "eq-med-eqs" }, eqs.map((e) => el("span", { class: "chip" }, `${e.nombre} · ${nombreArea(e.area)}`)));
+  const porArea = [...new Set(eqs.map((e) => e.area))].map((a) => `${nombreArea(a)}: ${eqs.filter((e) => e.area === a).map((e) => e.nombre).join(", ")}`);
+  return el("div", { class: "eq-med-res" }, [el("b", {}, `${eqs.length} equipos · `), porArea.join(" · ")]);
+}
+
+// ---------- operadores (Odoo hr.employee, puesto OPERADOR DE PRODUCCIÓN) ----------
+
+const tituloNombre = (t) => t.toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+// Odoo guarda "APELLIDO APELLIDO NOMBRE NOMBRE": orden por apellido = orden del nombre.
+function persona(o) {
+  const t = o.nombre.trim().split(/\s+/);
+  const ap = t.length >= 3 ? t.slice(0, 2) : t.slice(0, 1);
+  const no = t.length >= 3 ? t.slice(2) : t.slice(1);
+  return {
+    ...o,
+    apellidos: tituloNombre(ap.join(" ")),
+    nombres: tituloNombre(no.join(" ")),
+    corto: tituloNombre(`${no[0] || ""} ${ap[0]}`).trim(), // lo que se guarda: "Jorge Pumalpa"
+    tokens: new Set(sinTildes(o.nombre).split(" ")),
+  };
+}
+let operadores = null;
+async function listaOperadores() {
+  if (!operadores) operadores = (await st.cargarOperadores()).map(persona).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  return operadores;
+}
+const operadorDe = (corto) => (operadores || []).find((o) => o.corto === corto || o.nombre === corto) || null;
+// La asistencia guarda el nombre de otra lista (Empleados): coincide si todas las
+// palabras de uno están en el otro (sin tildes, en cualquier orden).
+function coincide(op, nombreAsistencia) {
+  const t = new Set(sinTildes(nombreAsistencia).split(" ").filter(Boolean));
+  if (t.size < 2) return false;
+  return [...t].every((x) => op.tokens.has(x)) || [...op.tokens].every((x) => t.has(x));
+}
+const COLORES = ["#849e4d", "#3a63c4", "#b6791a", "#5f7a2e", "#8a4fa3", "#b3261e", "#2f7f86"];
+function avatar(p, clase = "") {
+  if (p?.foto) return el("img", { class: `eq-av ${clase}`, src: p.foto, alt: "" });
+  const nombre = p?.corto || p?.nombre || "?";
+  const ini = nombre.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join("").toUpperCase();
+  const color = COLORES[[...nombre].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORES.length];
+  return el("span", { class: `eq-av ini ${clase}`, style: `background:${color}` }, ini);
+}
+
+// Selector: operadores de producción en orden por apellido, con foto; marca
+// quién registró ingreso hoy en Hub Asistencia. "Solo en planta" filtra.
 function selectorPersonas(dia, iniciales = []) {
   const elegidas = new Set(iniciales);
-  const buscar = el("input", { type: "search", class: "obs eq-buscar", placeholder: "Buscar nombre…" });
-  const chips = el("div", { class: "eq-chips" }, el("small", { class: "nota" }, "Cargando asistencia de hoy…"));
+  const buscar = el("input", { type: "search", class: "obs eq-buscar", placeholder: "Buscar por apellido o nombre…" });
+  const filtro = el("div", { class: "opts" });
+  const grilla = el("div", { class: "eq-ops" }, el("small", { class: "nota" }, "Cargando operadores…"));
+  const resumenSel = el("div", { class: "eq-sel-res" });
   const aviso = el("div");
   const otro = el("input", { type: "text", class: "obs", placeholder: "Otra persona (escribir el nombre)" });
   const agregarOtro = el("button", { class: "btn btn-sec btn-sm", type: "button" }, "Agregar");
   let gente = [];
+  let soloPlanta = false;
   const pintar = () => {
-    clear(chips);
+    clear(grilla);
+    clear(filtro);
+    const enPlanta = gente.filter((p) => p.enPlanta).length;
+    for (const [v, t] of [[false, `Todos (${gente.length})`], [true, `Solo en planta hoy (${enPlanta})`]])
+      filtro.appendChild(el("button", { type: "button", class: `opt ${soloPlanta === v ? "on ok" : ""}`, onclick: () => ((soloPlanta = v), pintar()) }, t));
     const q = sinTildes(buscar.value);
-    const extra = [...elegidas].filter((n) => !gente.some((p) => p.nombre === n)).map((n) => ({ nombre: n, enPlanta: true }));
-    const visibles = [...extra, ...gente.filter((p) => p.enPlanta || elegidas.has(p.nombre))].filter((p) => !q || sinTildes(p.nombre).includes(q));
-    if (!visibles.length) chips.appendChild(el("small", { class: "nota" }, gente.length ? "Nadie coincide con la búsqueda." : "Nadie ha marcado ingreso hoy en Hub Asistencia."));
-    for (const p of visibles)
-      chips.appendChild(
-        el("button", {
-          type: "button",
-          class: `eq-persona ${elegidas.has(p.nombre) ? "on" : ""}`,
-          title: p.ingreso ? `Ingreso ${st.fmtHora(p.ingreso)}` : "",
-          onclick: () => {
-            elegidas.has(p.nombre) ? elegidas.delete(p.nombre) : elegidas.add(p.nombre);
-            pintar();
-          },
-        }, `${elegidas.has(p.nombre) ? "✓ " : ""}${p.nombre}`)
+    const extra = [...elegidas].filter((n) => !gente.some((p) => p.corto === n)).map((n) => persona({ id: n, nombre: n, foto: "" })).map((p) => ({ ...p, corto: p.nombre, apellidos: p.nombre, nombres: "", enPlanta: true, manual: true }));
+    const visibles = [...extra, ...gente].filter((p) => (!soloPlanta || p.enPlanta || elegidas.has(p.corto)) && (!q || sinTildes(`${p.nombre} ${p.corto}`).includes(q)));
+    if (!visibles.length) grilla.appendChild(el("small", { class: "nota" }, gente.length ? "Nadie coincide." : "No se pudo cargar la lista de operadores: escribe el nombre abajo."));
+    for (const p of visibles) {
+      const on = elegidas.has(p.corto);
+      grilla.appendChild(
+        el("button", { type: "button", class: `eq-op ${on ? "on" : ""} ${p.enPlanta ? "" : "fuera"}`, onclick: () => (on ? elegidas.delete(p.corto) : elegidas.add(p.corto), pintar()) }, [
+          avatar(p),
+          el("span", { class: "eq-op-txt" }, [el("b", {}, p.apellidos), el("small", {}, p.nombres), el("small", { class: `eq-op-est ${p.enPlanta ? "si" : ""}` }, p.manual ? "agregado" : p.enPlanta ? `● en planta${p.ingreso ? ` desde ${st.fmtHora(p.ingreso)}` : ""}` : "sin marcación hoy")]),
+          on ? el("span", { class: "eq-op-check" }, "✓") : null,
+        ])
       );
+    }
+    clear(resumenSel);
+    if (elegidas.size) resumenSel.append(el("b", {}, `${elegidas.size} elegida${elegidas.size > 1 ? "s" : ""}: `), [...elegidas].join(", "));
   };
   const sumar = () => {
-    const n = otro.value.trim().replace(/\s+/g, " ");
+    const n = tituloNombre(otro.value.trim().replace(/\s+/g, " "));
     if (!n) return;
     elegidas.add(n);
     otro.value = "";
@@ -724,12 +777,17 @@ function selectorPersonas(dia, iniciales = []) {
   agregarOtro.addEventListener("click", sumar);
   otro.addEventListener("keydown", (e) => e.key === "Enter" && (e.preventDefault(), sumar()));
   buscar.addEventListener("input", pintar);
-  personasDelDia(dia).then(({ lista, error }) => {
-    gente = lista;
-    if (error) aviso.appendChild(el("div", { class: "aviso" }, error));
+  Promise.all([listaOperadores(), personasDelDia(dia)]).then(([ops, asis]) => {
+    const presentes = asis.lista.filter((a) => a.enPlanta);
+    gente = ops.map((o) => {
+      const a = presentes.find((x) => coincide(o, x.nombre)) || null;
+      return { ...o, enPlanta: !!a, ingreso: a?.ingreso || null };
+    });
+    soloPlanta = false;
+    if (asis.error) aviso.appendChild(el("div", { class: "aviso" }, asis.error));
     pintar();
   });
-  return { nodo: el("div", {}, [aviso, buscar, chips, el("div", { class: "eq-otro" }, [otro, agregarOtro])]), valor: () => [...elegidas] };
+  return { nodo: el("div", {}, [aviso, el("div", { class: "eq-sel-filtros" }, [buscar, filtro]), resumenSel, grilla, el("div", { class: "eq-otro" }, [otro, agregarOtro])]), valor: () => [...elegidas] };
 }
 
 // ---------------- pantalla del producto ----------------
@@ -741,6 +799,7 @@ async function detalle(vista, id) {
     return;
   }
   const sel = new Set();
+  let sugerida = null; // acción que la guía sugiere para los equipos marcados
   const cuerpo = el("div");
   const barra = el("div", { class: "eq-barra-sel" });
   poner(vista, el("a", { class: "volver", href: `#/equipos/${l.dia}` }, "← Liberación de equipos"), cuerpo, barra);
@@ -757,6 +816,7 @@ async function detalle(vista, id) {
   const quien = () => analista || usuario();
   const cambio = (texto) => l.cambios.push({ hora: new Date().toISOString(), por: quien(), texto });
   const elegidos = () => l.equipos.filter((e) => sel.has(e.id));
+  await listaOperadores().catch(() => []);
   pintar();
 
   function pintar() {
@@ -786,8 +846,9 @@ async function detalle(vista, id) {
       datosHoja(),
       l.liberacion
         ? el("div", { class: "estado estado-verde eq-banner" }, `✓ Equipos liberados a las ${st.fmtHora(l.liberacion)}`)
-        : el("div", { class: "eq-nota-flujo" }, [el("b", {}, l.origen ? `${l.origen}. ` : ""), "Marca equipos y asígnales personas; registra el estado inicial de las piezas; cuando tengas la lectura, marca los equipos que la comparten y registra la medición."]),
+        : guia(),
       (() => {
+        if (!l.liberacion) return null; // mientras se trabaja, la guía ya dice qué falta
         const pend = pendientesRegistro(l);
         return pend.length
           ? el("div", { class: "eq-pend" }, [el("b", {}, "Para completar el registro falta: "), pend.join(" · ")])
@@ -910,7 +971,7 @@ async function detalle(vista, id) {
       el("span", { class: "eq-check2" }, marcado ? "☑" : "☐"),
       el("span", { class: "eq-fila-txt" }, [
         el("b", {}, eq.nombre),
-        eq.personas.length ? el("small", { class: "eq-quien" }, eq.personas.join(", ")) : null,
+        eq.personas.length ? el("span", { class: "eq-quien" }, [el("span", { class: "eq-avs" }, eq.personas.slice(0, 4).map((n) => avatar(operadorDe(n) || { corto: n }, "mini"))), el("small", {}, eq.personas.join(", "))]) : null,
         el("small", { class: `eq-est ${e.clave}` }, estadoTxt + (eq.hisopados.length > 1 ? ` · intento ${eq.hisopados.length}` : "")),
         eq.area === "otros" ? null : el("small", { class: "eq-piezas" }, [
           "Piezas: ",
@@ -949,22 +1010,63 @@ async function detalle(vista, id) {
     return el("div", { class: "eq-acciones" }, [s]);
   }
 
+  // Guía de 4 pasos con lo que falta; "Marcar" deja marcados esos equipos y la
+  // barra resalta la acción que sigue.
+  function pasos() {
+    const clave = (e) => estadoEquipo(e).clave;
+    const conPiezas = (e) => e.area !== "otros";
+    const zonasPend = l.areas.filter((a) => a !== "otros" && CONFIG.limpieza.zonas.some((z) => !ZONA_OK(l.zonas?.[a]?.[z])));
+    return [
+      { n: 1, t: "Quién limpia", d: "Toca los equipos (o la casilla del área) y luego 👥 Personas.", pend: l.equipos.filter((e) => !e.personas.length && clave(e) !== "ok"), accion: "personas", txt: "sin personas" },
+      { n: 2, t: "Piezas al desarmar", d: "Con los equipos marcados, 🔩 Piezas → Estado inicial.", pend: l.equipos.filter((e) => conPiezas(e) && !e.piezas?.inicial), accion: "piezas", txt: "sin estado inicial" },
+      { n: 3, t: "Medición", d: "Marca TODOS los equipos que tienen la misma lectura y registra el valor una sola vez en 🧪 Medición.", pend: l.equipos.filter((e) => ["limpiando", "rehacer"].includes(clave(e))), accion: "medicion", txt: "por medir", hecho: l.equipos.length > 0 && l.equipos.every((e) => clave(e) === "ok") },
+      { n: 4, t: "Cierre", d: `🔩 Piezas → Estado final${zonasPend.length ? `, y toca Pisos/Paredes en ${zonasPend.map(nombreArea).join(", ")}` : ""}.`, pend: l.equipos.filter((e) => conPiezas(e) && clave(e) === "ok" && !e.piezas?.final), accion: "piezas", txt: "sin estado final", extra: zonasPend.length, hecho: registroCompleto(l) },
+    ];
+  }
+  function guia() {
+    const ps = pasos();
+    for (const p of ps) if (p.hecho === undefined) p.hecho = !p.pend.length;
+    const actual = ps.find((p) => !p.hecho) || null;
+    return el("div", { class: "eq-guia" }, [
+      l.origen ? el("small", { class: "eq-guia-origen" }, l.origen) : null,
+      el("div", { class: "eq-pasos" }, ps.map((p) =>
+        el("div", { class: `eq-paso ${p === actual ? "actual" : p.hecho ? "hecho" : ""}` }, [
+          el("span", { class: "eq-paso-n" }, p.hecho ? "✓" : String(p.n)),
+          el("div", {}, [
+            el("b", {}, p.t),
+            el("small", {}, p.d),
+            p.pend.length
+              ? el("button", { class: `btn btn-sm ${p === actual ? "btn-azul" : "btn-sec"}`, onclick: () => {
+                  sel.clear();
+                  p.pend.forEach((e) => sel.add(e.id));
+                  sugerida = p.accion;
+                  pintar();
+                  barra.scrollIntoView({ behavior: "smooth", block: "end" });
+                } }, `Marcar los ${p.pend.length} ${p.txt}`)
+              : null,
+          ]),
+        ])
+      )),
+    ].filter(Boolean));
+  }
+
   // Barra fija con lo que se puede hacer con los equipos marcados.
   function pintarBarra() {
     clear(barra);
     const n = sel.size;
     barra.classList.toggle("activa", n > 0);
     if (!n) {
-      const sinLiberar = l.equipos.filter((e) => estadoEquipo(e).clave !== "ok");
-      if (sinLiberar.length && !l.liberacion)
-        barra.appendChild(el("button", { class: "btn btn-sec btn-sm", onclick: () => (sinLiberar.forEach((e) => sel.add(e.id)), pintar()) }, `Marcar los ${sinLiberar.length} sin liberar`));
+      sugerida = null;
+      if (!l.liberacion || pendientesRegistro(l).length)
+        barra.appendChild(el("small", { class: "eq-barra-ayuda" }, "💡 Toca uno o varios equipos para marcarlos. Con varios marcados registras personas, piezas o UNA medición para todos a la vez."));
       return;
     }
+    const b = (accion, clase, texto, fn) => el("button", { class: `btn ${clase} ${sugerida === accion ? "sugerido" : ""}`, onclick: fn }, texto);
     poner(barra,
-      el("b", { class: "eq-barra-n" }, `${n} equipo${n > 1 ? "s" : ""}`),
-      el("button", { class: "btn btn-azul", onclick: asignarPersonas }, "👥 Personas"),
-      el("button", { class: "btn btn-sec", onclick: controlPiezas }, "🔩 Piezas"),
-      el("button", { class: "btn btn-verde", onclick: medicion }, "🧪 Medición"),
+      el("div", { class: "eq-barra-n" }, [el("b", {}, `${n} equipo${n > 1 ? "s" : ""} marcado${n > 1 ? "s" : ""}`), el("small", {}, elegidos().map((e) => e.nombre).join(", "))]),
+      b("personas", "btn-azul", "👥 Personas", asignarPersonas),
+      b("piezas", "btn-sec", "🔩 Piezas", controlPiezas),
+      b("medicion", "btn-verde", n > 1 ? `🧪 Una medición para los ${n}` : "🧪 Medición", medicion),
       el("button", { class: "btn btn-sec btn-sm", onclick: () => (sel.clear(), pintar()) }, "Quitar marca")
     );
   }
@@ -974,7 +1076,7 @@ async function detalle(vista, id) {
     const comunes = eqs[0].personas.filter((p) => eqs.every((e) => e.personas.includes(p)));
     const selector = selectorPersonas(l.dia, comunes);
     const btn = el("button", { class: "btn btn-verde btn-xl" }, "Asignar");
-    const h = hoja("Personas", [el("p", { class: "nota" }, `Para: ${eqs.map((e) => e.nombre).join(", ")}. La hora de inicio de cada equipo se registra con su primera asignación.`), selector.nodo, el("div", { style: "height:10px" }), btn], { ancho: 620 });
+    const h = hoja("¿Quién limpia?", [listaEquipos(eqs), el("p", { class: "nota" }, "Puedes elegir varias personas. La hora de inicio de cada equipo se registra con su primera asignación."), selector.nodo, el("div", { style: "height:10px" }), btn], { ancho: 720 });
     btn.addEventListener("click", async () => {
       const quienes = selector.valor();
       if (!quienes.length) return toast("Elige al menos una persona.", "err");
@@ -1027,7 +1129,7 @@ async function detalle(vista, id) {
     pintarTabla();
     const btn = el("button", { class: "btn btn-verde btn-xl" }, "Guardar");
     const h = hoja("Control de piezas y materiales", [
-      el("div", { class: "eq-med-eqs" }, eqs.map((e) => el("span", { class: "chip" }, `${e.nombre} · ${nombreArea(e.area)}`))),
+      listaEquipos(eqs),
       seg,
       el("p", { class: "nota" }, "✓ = pieza completa y en buen estado · ✗ = falta o tiene novedad · — = el equipo no la tiene."),
       tabla,
@@ -1074,7 +1176,7 @@ async function detalle(vista, id) {
     const h = hoja(
       "Medición",
       [
-        el("div", { class: "eq-med-eqs" }, eqs.map((e) => el("span", { class: "chip" }, `${e.nombre} · ${nombreArea(e.area)}`))),
+        listaEquipos(eqs),
         sinPersonas.length ? el("div", { class: "aviso" }, `Sin personas asignadas: ${sinPersonas.map((e) => e.nombre).join(", ")}.`) : null,
         el("p", { class: "nota" }, "La lectura es opcional (se puede liberar sin medición). La hora se registra al guardar."),
         lectura.wrap,

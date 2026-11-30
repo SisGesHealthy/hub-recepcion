@@ -225,6 +225,18 @@ export async function sembrarAsistencia(dia) {
   await kv.set(k, true);
 }
 
+// Operadores de producción (misma forma que data/operadores.json: nombre de
+// Odoo "APELLIDOS NOMBRES"). Varios coinciden con la asistencia del demo.
+export function operadoresDemo() {
+  const foto = (c) => `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${c}"/><circle cx="32" cy="25" r="12" fill="#fff" opacity=".85"/><rect x="14" y="42" width="36" height="22" rx="11" fill="#fff" opacity=".85"/></svg>`)}`;
+  return [
+    ["CUMBAL TITUAÑA ROSA ELENA", foto("#849e4d")], ["FARINANGO PILCO LUIS ALBERTO", ""], ["GUAMAN SIMBAÑA ANDREA PAOLA", foto("#3a63c4")],
+    ["LEMA CONDOR CARLOS JAVIER", ""], ["PILATAXI QUILLA MONICA BEATRIZ", foto("#b6791a")], ["QUISHPE TOAPANTA LILIANA MARCELA", ""],
+    ["SIMBAÑA LOPEZ JORGE ANIBAL", ""], ["TIPAN CHICAIZA DARWIN FERNANDO", foto("#5f7a2e")], ["TOAPANTA YUGSI KEVIN DAVID", ""],
+    ["CHICAIZA ANDRANGO MARIA JOSE", ""], ["PUMALPA PAUCAR JORGE LUIS", ""], ["TANDALLA TIPANLUISA LUIS GERMAN", ""],
+  ].map(([nombre, f], i) => ({ id: 100 + i, nombre, foto: f }));
+}
+
 export async function borrarDemo() {
   const { CONFIG } = await import("./config.js");
   for (const l of Object.keys(CONFIG.sp.listas)) await idb.clear(S(l));

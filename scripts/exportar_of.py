@@ -159,16 +159,59 @@ def cifrar(datos: dict, clave_b64: str) -> dict:
     return {"v": 1, "alg": "AES-256-GCM", "iv": base64.b64encode(iv).decode(), "data": base64.b64encode(ct).decode()}
 
 
+SALIDA_OPERADORES = os.path.join(os.path.dirname(__file__), "..", "data", "operadores.json")
+# Puestos que limpian y operan en planta (igual que el tablero de Taller).
+PUESTOS_OPERADORES = ("OPERADOR DE PRODUC",)
+
+
+def leer_operadores(x):
+    """Operadores de producción activos con su foto (image_128) para elegir quién
+    limpia en Liberación de equipos. Archivo aparte: cambia poco y pesa más."""
+    emps = x("hr.employee", "search_read", [["active", "=", True]], fields=["name", "job_title", "image_128"], order="name")
+    out = []
+    for e in emps:
+        puesto = (e.get("job_title") or "").upper()
+        if not any(puesto.startswith(p) for p in PUESTOS_OPERADORES):
+            continue
+        b = e.get("image_128") or ""
+        # Odoo pone un avatar SVG genérico cuando no hay foto: no sirve.
+        foto = "" if not b or b.startswith("PHN2") else f"data:image/{'png' if b.startswith('iVBOR') else 'jpeg'};base64,{b}"
+        out.append({"id": e["id"], "nombre": e["name"].strip(), "foto": foto})
+    return out
+
+
+def escribir_si_cambia(ruta, datos, clave):
+    """Cifra y escribe solo si el contenido cambió (el IV aleatorio haría un
+    commit cada hora aunque no cambie nada)."""
+    import hashlib
+
+    huella = hashlib.sha256(json.dumps(datos, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            if json.load(f).get("huella") == huella:
+                return False
+    except (OSError, ValueError):
+        pass
+    sobre = {**cifrar(datos, clave), "huella": huella}
+    with open(ruta, "w", encoding="utf-8") as f:
+        json.dump(sobre, f)
+    return True
+
+
 def main():
-    datos = leer_ofs(odoo())
+    x = odoo()
+    datos = leer_ofs(x)
+    operadores = leer_operadores(x)
     if "--plano" in sys.argv:
-        print(json.dumps(datos, ensure_ascii=False, indent=1))
+        print(json.dumps({**datos, "operadores": [{**o, "foto": bool(o["foto"])} for o in operadores]}, ensure_ascii=False, indent=1))
         return
     sobre = cifrar(datos, os.environ["OF_KEY"])
     os.makedirs(os.path.dirname(SALIDA), exist_ok=True)
     with open(SALIDA, "w", encoding="utf-8") as f:
         json.dump(sobre, f)
     print(f"{len(datos['ofs'])} OF ({datos['desde']} a {datos['hasta']}), {len(datos['productos'])} productos, {len(datos['clientes'])} clientes -> {os.path.normpath(SALIDA)}")
+    cambio = escribir_si_cambia(SALIDA_OPERADORES, {"operadores": operadores}, os.environ["OF_KEY"])
+    print(f"{len(operadores)} operadores ({sum(1 for o in operadores if o['foto'])} con foto) -> {os.path.normpath(SALIDA_OPERADORES)}{'' if cambio else ' (sin cambios)'}")
 
 
 if __name__ == "__main__":

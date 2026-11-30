@@ -1086,6 +1086,44 @@ export async function cargarOF() {
   }
 }
 
+// Operadores de producción con foto (data/operadores.json, lo exporta el mismo
+// script de las OF desde Odoo hr.employee, cifrado con la misma clave). Se lee
+// una vez por sesión; sin red, la última copia.
+let operadoresMem = null;
+export async function cargarOperadores() {
+  if (CONFIG.useMock) return (await import("./mock.js")).operadoresDemo();
+  if (operadoresMem) return operadoresMem;
+  try {
+    let sobre = null;
+    for (const u of [CONFIG.of.datosDirecto.replace("of_produccion.json", "operadores.json"), CONFIG.of.datos.replace("of_produccion.json", "operadores.json")]) {
+      try {
+        const r = await fetch(`${u}?t=${Date.now()}`, { cache: "no-store" });
+        if (r.ok) {
+          sobre = await r.json();
+          break;
+        }
+      } catch {}
+    }
+    if (!sobre) throw new Error("No se pudo descargar operadores.json");
+    let clave = await kv.get("of:clave");
+    let datos;
+    try {
+      if (!clave) throw new Error("sin clave");
+      datos = await descifrar(sobre, clave);
+    } catch {
+      clave = await api.leerTexto(CONFIG.of.clave);
+      datos = await descifrar(sobre, clave);
+      await kv.set("of:clave", clave);
+    }
+    operadoresMem = datos.operadores || [];
+    await kv.set("cache:operadores", operadoresMem);
+    return operadoresMem;
+  } catch (e) {
+    console.warn("Operadores:", e);
+    return (await kv.get("cache:operadores", [])) || [];
+  }
+}
+
 // ---- fechas "solo día" (Ecuador, UTC-5; SharePoint guarda medianoche local = 05:00Z) ----
 
 export const hoyISO = () => new Date().toLocaleDateString("en-CA", { timeZone: TZ });
