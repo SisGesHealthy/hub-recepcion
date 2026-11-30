@@ -48,63 +48,43 @@ export const CONFIG = {
     },
   },
 
-  // Liberación de equipos (limpieza + hisopado con luminómetro). Catálogo de
-  // equipos del procedimiento P.ASC.12 (Hub Lavado) y qué equipos usa cada
-  // centro de trabajo de Odoo (Operaciones_por_Equipo.xlsx). Con la ruta de la
-  // OF (centros de sus órdenes de trabajo) se sugieren los equipos a limpiar.
+  // Liberación de equipos (registro P.PRO.01 "Control de liberación de áreas,
+  // partes y piezas"). Los equipos se organizan por ÁREA como en la hoja de
+  // planta; cada área tiene su catálogo (lo que se agrega con "Otro" se suma
+  // desde configuracion.json). Las plantillas de Goya y Mérica predefinen los
+  // equipos; las áreas que entran salen de la ruta de la OF en Odoo.
   limpieza: {
-    equipos: [
-      { id: "EQ-01", nombre: "Mesas de selección" },
-      { id: "EQ-02", nombre: "Rieles" },
-      { id: "EQ-03", nombre: "Tanques de lavado y desinfección de fruta" },
-      { id: "EQ-04", nombre: "Ralladores" },
-      { id: "EQ-05", nombre: "Despulpadores" },
-      { id: "EQ-06", nombre: "Tanques de retención y mezcla" },
-      { id: "EQ-07", nombre: "Marmitas" },
-      { id: "EQ-08", nombre: "Licuadora" },
-      { id: "EQ-09", nombre: "Bomba de desplazamiento positivo (Netzsch)" },
-      { id: "EQ-10", nombre: "Intercambiador de calor de tubos y coraza" },
-      { id: "EQ-11", nombre: "Tolvas y dosificador" },
-      { id: "EQ-12", nombre: "Jarras de envasado y gavetas" },
-      { id: "EQ-13", nombre: "Contenedores de refrigeración y congelación" },
-      { id: "EQ-14", nombre: "Cámaras de congelación" },
-      { id: "EQ-15", nombre: "Tachos y tapas de envasado producto terminado" },
-      { id: "EQ-16", nombre: "Banco de hielo" },
-      { id: "EQ-17", nombre: "Picadora" },
-      { id: "EQ-18", nombre: "Lavadora de fruta" },
-      { id: "EQ-19", nombre: "Despepador" },
-      { id: "EQ-20", nombre: "Envasadora automática" },
-      { id: "EQ-21", nombre: "Lavadora automática" },
-      { id: "EQ-22", nombre: "Selladoras, balanzas, tableros eléctricos" },
+    areas: [
+      { id: "recepcion", nombre: "Recepción", equipos: ["Tolva", "Lavadora", "Desinfectadora"] },
+      { id: "frutafresca", nombre: "Fruta fresca", equipos: ["Robot", "Tolva", "Mesa", "Cuchillos"] },
+      { id: "pulpeado", nombre: "Pulpeado", equipos: ["M1", "Pulpeador", "Refinador", "Tolvas", "Tanques", "Homogenizador", "Línea"] },
+      { id: "pasteurizado", nombre: "Pasteurizado", equipos: ["M4", "M5", "M6", "M7", "Línea"] },
+      { id: "envasado", nombre: "Envasado", equipos: ["D1", "D2", "D3", "Tanque", "Mangueras", "Rodillos", "Filtro", "Formador", "Tachos"] },
     ],
-    // Centro de trabajo de Odoo (en mayúsculas, sin tildes) → equipos.
-    centros: {
-      "LAVADO 1": ["EQ-02", "EQ-03", "EQ-18"],
-      "LAVADO 2": ["EQ-02", "EQ-03"],
-      "LAVADO 4": ["EQ-02", "EQ-03"],
-      DESINFECCION: ["EQ-03"],
-      ESCALDADO: ["EQ-07"],
-      PULPEADO: ["EQ-05", "EQ-06"],
-      HOMOGENIZACION: ["EQ-06"],
-      PASTEURIZACION: ["EQ-07", "EQ-10"],
-      CALENTAMIENTO: ["EQ-07"],
-      COCINADO: ["EQ-07"],
-      MEZCLADO: ["EQ-07"],
-      "DOSIFICADO AUTOMATICO": ["EQ-11", "EQ-20"],
-      "DOSIFICADO MANUAL": ["EQ-11"],
-      "PELADO QUIMICO": ["EQ-11"],
-      "ENVASADO MANUAL": ["EQ-22"],
-      "ENFUNDADO 1": ["EQ-22"],
-      "ENFUNDADO 2": ["EQ-22"],
-      "RALLADO COCO": ["EQ-04"],
-      RALLADO: ["EQ-17"],
-      LICUADO: ["EQ-08"],
-      "DESPULPADO MANUAL": ["EQ-01"],
-      DESPEPADO: ["EQ-19", "EQ-01"],
-      "REVISION VISUAL/ MANUAL": ["EQ-01"],
-      TACHOS: ["EQ-15"],
+    // Centro de trabajo de Odoo (mayúsculas, sin tildes) → área de limpieza.
+    centroArea: {
+      "LAVADO 1": "recepcion", "LAVADO 2": "recepcion", "LAVADO 3": "recepcion", "LAVADO 4": "recepcion", DESINFECCION: "recepcion", DESPITONADO: "recepcion",
+      RALLADO: "frutafresca", "RALLADO COCO": "frutafresca", "PELADO MANUAL": "frutafresca", "PELADO QUIMICO": "frutafresca", "REVISION VISUAL/ MANUAL": "frutafresca", PRENSADO: "frutafresca", EXPRIMIDO: "frutafresca",
+      ESCALDADO: "pulpeado", PULPEADO: "pulpeado", HOMOGENIZACION: "pulpeado", LICUADO: "pulpeado", DESPEPADO: "pulpeado", "DESPULPADO MANUAL": "pulpeado", MEZCLADO: "pulpeado",
+      PASTEURIZACION: "pasteurizado", CALENTAMIENTO: "pasteurizado", COCINADO: "pasteurizado",
+      "DOSIFICADO AUTOMATICO": "envasado", "DOSIFICADO MANUAL": "envasado", "ENVASADO MANUAL": "envasado", "ENFUNDADO 1": "envasado", "ENFUNDADO 2": "envasado", "SELLADO 1": "envasado", TACHOS: "envasado",
     },
-    // Recomendaciones de acceso rápido cuando un hisopado no aprueba.
+    // Equipos predefinidos por cliente (hojas P.PRO.01 del 24/11/2026). Solo
+    // entran las áreas que tiene la ruta de la OF; sin ruta, todas.
+    plantillas: {
+      GOYA: {
+        recepcion: ["Tolva", "Lavadora", "Desinfectadora"],
+        pulpeado: ["Pulpeador", "Refinador", "Tolvas", "Tanques", "Homogenizador", "Línea"],
+        pasteurizado: ["M5", "M6", "M7", "Línea"],
+        envasado: ["Tanque", "Mangueras", "Rodillos", "Filtro", "Formador", "D3"],
+      },
+      MERICA: {
+        pulpeado: ["M1", "Pulpeador", "Refinador", "Tanques", "Homogenizador"],
+        pasteurizado: ["M4", "M5", "M6", "M7", "Línea"],
+        envasado: ["D1", "D2"],
+      },
+    },
+    // Acciones de acceso rápido cuando no se libera.
     recomendaciones: ["Volver a lavar", "Volver a enjuagar", "Lavado total"],
   },
 

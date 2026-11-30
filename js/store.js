@@ -1429,16 +1429,15 @@ function aplicarConfig(cfg) {
   if (cfg?.aprobadores) CONFIG.aprobadores = { ...CONFIG.aprobadores, ...cfg.aprobadores };
   if (Array.isArray(cfg?.cuentasCalidad)) CONFIG.cuentasCalidad = cfg.cuentasCalidad;
   if (cfg?.inicialesHistoricas) CONFIG.inicialesHistoricas = { ...CONFIG.inicialesHistoricas, ...cfg.inicialesHistoricas };
-  if (Array.isArray(cfg?.limpiezaEquiposExtra))
-    CONFIG.limpieza.equipos = [...EQUIPOS_BASE, ...cfg.limpiezaEquiposExtra.filter((e) => e?.id && e?.nombre && !EQUIPOS_BASE.some((b) => b.id === e.id))];
+  // Equipos agregados con "Otro" en Liberación de equipos: [{ area, nombre }].
+  if (Array.isArray(cfg?.limpiezaEquiposExtra)) CONFIG.limpieza.extra = cfg.limpiezaEquiposExtra.filter((e) => e?.area && e?.nombre);
 }
-const EQUIPOS_BASE = [...CONFIG.limpieza.equipos];
 
 // Liberación de equipos → "Otro": agrega un equipo al catálogo compartido
 // (configuracion.json, clave limpiezaEquiposExtra). Se relee el archivo justo
 // antes de escribir para no pisar cambios de otra cuenta; si no se puede leer
 // (sin señal), NO se escribe (lanza el error).
-export async function agregarEquipoLimpieza(nombre) {
+export async function agregarEquipoLimpieza(nombre, area) {
   const { carpeta, nombre: archivo } = CONFIG.archivoConfig;
   let cfg;
   try {
@@ -1447,11 +1446,12 @@ export async function agregarEquipoLimpieza(nombre) {
     if (e.status !== 404) throw e;
     cfg = (await kv.get("cache:config")) || {};
   }
-  const extra = Array.isArray(cfg.limpiezaEquiposExtra) ? cfg.limpiezaEquiposExtra : [];
+  const extra = (Array.isArray(cfg.limpiezaEquiposExtra) ? cfg.limpiezaEquiposExtra : []).filter((e) => e?.area);
   const clave = (s) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
-  const ya = [...EQUIPOS_BASE, ...extra].find((e) => clave(e.nombre) === clave(nombre));
-  if (ya) return ya;
-  const eq = { id: `EQX-${Date.now().toString(36).toUpperCase()}`, nombre, por: usuario?.correo || "", fecha: new Date().toISOString() };
+  const base = CONFIG.limpieza.areas.find((a) => a.id === area)?.equipos || [];
+  const ya = [...base, ...extra.filter((e) => e.area === area).map((e) => e.nombre)].find((n) => clave(n) === clave(nombre));
+  if (ya) return { area, nombre: ya };
+  const eq = { area, nombre, por: usuario?.correo || "", fecha: new Date().toISOString() };
   cfg.limpiezaEquiposExtra = [...extra, eq];
   await api.escribirArchivo(carpeta, archivo, JSON.stringify(cfg, null, 2));
   await kv.set("cache:config", cfg);

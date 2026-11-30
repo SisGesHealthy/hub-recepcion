@@ -652,3 +652,28 @@ a.control-fila { color: inherit; text-decoration: none; }
   .eq-fila { gap: 8px; padding: 10px; }
   .eq-fila-accion { padding: 6px 8px; font-size: 12px; }
 }
+/* Liberación por áreas (P.PRO.01) */
+.eq-area { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 14px; margin-bottom: 12px; border-left: 6px solid var(--border); }
+.eq-area.ok { border-left-color: var(--verde); }
+.eq-area-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.eq-area-tit { display: flex; align-items: center; gap: 10px; font-size: 17px; cursor: pointer; }
+.eq-area-tit input { width: 22px; height: 22px; }
+.eq-area-cab small { color: var(--dim); }
+.eq-filas { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.eq-fila2 { position: relative; display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1.5px solid var(--border); border-radius: 12px; background: var(--card); cursor: pointer; user-select: none; min-height: 64px; }
+.eq-fila2.ok { background: var(--ok-bg); border-color: #b9d6a3; }
+.eq-fila2.rehacer { background: var(--err-bg); border-color: #e7b3ad; }
+.eq-fila2.limpiando { background: var(--warn-bg); border-color: #ecd19f; }
+.eq-fila2.sel { border-color: var(--azul); box-shadow: 0 0 0 3px rgba(58, 99, 196, .25); }
+.eq-check2 { font-size: 22px; line-height: 1; color: var(--azul); flex: none; }
+.eq-quien { color: var(--ink) !important; font-weight: 600; }
+.eq-est { font-size: 12px !important; }
+.eq-est.ok { color: var(--verde) !important; }
+.eq-est.rehacer { color: var(--rojo) !important; }
+.eq-est.limpiando { color: var(--ambar) !important; }
+.eq-fila2 .eq-quitar { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; }
+.eq-add { font-size: 14px; padding: 8px 10px; }
+.eq-barra-sel { position: sticky; bottom: 0; z-index: 20; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 0; background: var(--bg); }
+.eq-barra-sel.activa { padding: 10px 12px; background: var(--card); border: 2px solid var(--azul); border-radius: 14px; box-shadow: 0 -4px 18px rgba(0,0,0,.12); }
+.eq-barra-n { margin-right: auto; }
+.eq-med-eqs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
