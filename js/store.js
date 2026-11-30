@@ -1536,12 +1536,17 @@ export const COLUMNAS_EXCEL = [
 export async function reporteLiberaciones(desde, hasta) {
   const ini = new Date(diaASP(desde));
   const fin = new Date(diaASP(sumarDias(hasta, 1)));
-  const [regs, lotes, cat, cols] = await Promise.all([
+  const [regs, lotes, cat, cols, ofData, propOFLote] = await Promise.all([
     api.items("registros", { where: [["Fecha_produccion", "ge", ini], ["Fecha_produccion", "lt", fin]], orderby: "ID asc", top: 5000 }),
     api.items("lotes", { where: [["Fechadeproducci_x00f3_n", "ge", ini], ["Fechadeproducci_x00f3_n", "lt", fin]], top: 2000 }),
     catalogo(),
     columnasRegistros(),
+    cargarOF().catch(() => ({ ofs: [] })),
+    campoOF().catch(() => ""),
   ]);
+  // Producto que no está en el catálogo de liberación (ej. exportación): se
+  // toma de la orden de Odoo del lote para que la fila no quede sin producto.
+  const ofDelLote = (lote) => (lote && propOFLote ? (ofData.ofs || []).find((o) => o.of === lote[propOFLote]) || null : null);
   const ex = (r, k) => (cols[k] ? r[cols[k]] ?? null : null);
   const loteDe = (r) => {
     const cands = lotes.filter((l) => l.Title === r.Title && diaISO(l.Fechadeproducci_x00f3_n) === diaISO(r.Fecha_produccion));
@@ -1590,7 +1595,7 @@ export async function reporteLiberaciones(desde, hasta) {
     const nl = noLib.get(r) || {};
     const cnt = (k) => N(nl[k] || null);
     return [
-      N(i + 1), S(""), S(""), S(prod?.Title || ""), S(prod?.field_1 || ""), S(prod?.field_2 || ""), S(r.Title),
+      N(i + 1), S(""), S(""), S(prod?.Title || ofDelLote(lote)?.codigo || ""), S(prod?.field_1 || (ofDelLote(lote) ? `${ofDelLote(lote).producto} (sin catálogo)` : "")), S(prod?.field_2 || ""), S(r.Title),
       S(etiquetaParada(r, ex(r, "numRep"))), D(lote?.field_2), D(cad), S(alerta), S(nombreResponsable(r.field_9)),
       N(r.field_2), N(r.field_3), N(r.field_4), N(r.field_8 != null ? Math.round(r.field_8 * 100) / 100 : null), N(r.field_6), N(r.field_5), N(r.field_7),
       cnt("brix"), cnt("ph"), cnt("acidez"), N(null), N(null), N(null),
