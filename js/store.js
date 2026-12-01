@@ -1289,6 +1289,28 @@ export async function paradasParaEliminar(lote) {
   return soloDeEsteLote(lote, await registrosCrudosDeLote(lote));
 }
 
+// Eliminar UNA parada (solo Sistemas): constancia + copia completa en Solicitudes.
+export async function eliminarParada(lote, parada, etiqueta, justificacion) {
+  if (!esAdministrador()) throw new Error("Solo Sistemas puede eliminar registros.");
+  const limpio = Object.fromEntries(Object.entries(parada).filter(([k, v]) => !k.startsWith("odata") && !/^(AuthorId|EditorId|GUID|ComplianceAssetId|FileSystemObjectType|ServerRedirectedEmbedUri|ServerRedirectedEmbedUrl|ContentTypeId|Attachments|OData__UIVersionString)$/.test(k) && v !== null && v !== ""));
+  const Title = nuevoCodigo();
+  await encolar({
+    tipo: "add",
+    lista: "solicitudes",
+    clave: [["Title", "eq", Title]],
+    campos: {
+      Title, Modulo: "planta", Lista: "registros", ItemID: parada.ID,
+      Referencia: `ELIMINACIÓN · Lote ${lote.Title} · parada ${etiqueta} · producción ${fmtFecha(lote.Fechadeproducci_x00f3_n, false)}`,
+      Cambios: JSON.stringify({ eliminado: { parada: limpio } }),
+      Resumen: `Parada ${etiqueta} del lote ${lote.Title} eliminada (°Bx ${parada.field_2 ?? "—"} · pH ${parada.field_3 ?? "—"} · acidez ${parada.field_4 ?? "—"})`,
+      Justificacion: justificacion,
+      Solicitante: usuario?.nombre || "", SolicitanteCorreo: usuario?.correo || "", Estado: "Aprobada",
+      Resolutor: usuario?.nombre || usuario?.correo || "", FechaResolucion: new Date().toISOString(), Directa: true,
+    },
+  });
+  await encolar({ tipo: "removeWhere", lista: "registros", where: [["ID", "eq", parada.ID]] });
+}
+
 export async function eliminarLote(lote, paradas, justificacion) {
   if (!esAdministrador()) throw new Error("Solo Sistemas puede eliminar registros.");
   const limpio = (x) => Object.fromEntries(Object.entries(x).filter(([k, v]) => !k.startsWith("odata") && !/^(AuthorId|EditorId|GUID|ComplianceAssetId|FileSystemObjectType|ServerRedirectedEmbedUri|ServerRedirectedEmbedUrl|ContentTypeId|Attachments|OData__UIVersionString)$/.test(k) && v !== null && v !== ""));

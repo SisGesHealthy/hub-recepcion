@@ -543,7 +543,7 @@ async function pantallaLote(vista, id, prodDe) {
     };
     tabla.appendChild(
       el("table", {}, [
-        el("tr", {}, ["Parada", "°Bx", "pH", "Acidez", "Ratio", "Liberación", "Resp.", "", ""].map((x) => el("th", {}, x))),
+        el("tr", {}, ["Parada", "°Bx", "pH", "Acidez", "Ratio", "Liberación", "Resp.", "", "", ...(st.esAdministrador() ? [""] : [])].map((x) => el("th", {}, x))),
         ...paradas.map((p) => {
           const ex = extras.get(p) || {};
           return el("tr", {}, [
@@ -566,6 +566,7 @@ async function pantallaLote(vista, id, prodDe) {
                   ? el("a", { class: "btn btn-sec btn-mini", href: "#/planta/solicitudes", title: solPend.get(p.ID).Resumen || "" }, "⏳ Cambio pendiente")
                   : el("button", { class: `btn ${st.paradaIncompleta(ex) ? "btn-amarillo" : "btn-sec"} btn-mini`, type: "button", onclick: () => modificar(p) }, st.esAprobador("planta") ? (st.paradaIncompleta(ex) ? "Completar" : "✎ Editar") : st.paradaIncompleta(ex) ? "Solicitar completar" : "Solicitar cambio")
             ),
+            st.esAdministrador() ? el("td", {}, p.ID ? el("button", { class: "btn btn-sec btn-mini btn-borrar", type: "button", title: "Eliminar parada (solo Sistemas)", onclick: () => eliminarParada(p) }, "🗑") : "") : null,
           ]);
         }),
       ])
@@ -630,6 +631,35 @@ async function pantallaLote(vista, id, prodDe) {
       await st.completarParada(p, extra);
       h.cerrar();
       toast(`Parada ${st.etiquetaParada(p, ex.numRep)} completada por Calidad`);
+      await st.subirAhora();
+      await cargar();
+    });
+  }
+
+  // Eliminar una parada (solo Sistemas), con justificación y copia de respaldo.
+  async function eliminarParada(p) {
+    const ex = extras.get(p) || {};
+    const etiqueta = st.etiquetaParada(p, ex.numRep);
+    const just = el("textarea", { rows: "3", placeholder: "¿Por qué se elimina? (ej. parada registrada dos veces)" });
+    const btn = el("button", { class: "btn btn-rojo btn-xl" }, `Eliminar parada ${etiqueta}`);
+    const h = hoja(`Eliminar parada ${etiqueta}`, [
+      el("p", { class: "sub" }, `Lote ${lote.Title} · °Bx ${p.field_2 ?? "—"} · pH ${p.field_3 ?? "—"} · acidez ${p.field_4 ?? "—"} · ${st.nombreResponsable(p.field_9)}`),
+      el("p", { class: "aviso" }, "Se elimina la parada con todas sus mediciones, sensorial, controles y microbiología. Queda una copia completa en Solicitudes de modificación."),
+      el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Justificación (obligatoria)"), just]),
+      btn,
+    ]);
+    btn.addEventListener("click", async () => {
+      if (just.value.trim().length < 10) return toast("Escribe la justificación", "err"), just.focus();
+      if (!(await confirmar("¿Eliminar definitivamente?", `Parada ${etiqueta} del lote ${lote.Title}. No se puede deshacer desde la app.`, { si: "Eliminar", peligro: true }))) return;
+      btn.disabled = true;
+      try {
+        await st.eliminarParada(lote, p, etiqueta, just.value.trim());
+      } catch (e) {
+        btn.disabled = false;
+        return toast(e.message, "err");
+      }
+      h.cerrar();
+      toast(`Parada ${etiqueta} eliminada`);
       await st.subirAhora();
       await cargar();
     });
