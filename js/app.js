@@ -235,15 +235,48 @@ function inicio(u) {
   );
 }
 
+// "Ver como" muestra los módulos y botones de otra cuenta, pero los DATOS se
+// leen con la sesión de Sistemas (que lo ve todo). Por eso se revisan los
+// permisos reales de esa cuenta en SharePoint y se avisa lo que le faltaría.
+let permisosVerComo = null; // { correo, faltas: [texto] | null }
 function pintarAvisoVerComo(u) {
   document.getElementById("aviso-vercomo")?.remove();
   if (!u.verComo) return;
+  const faltasBox = el("div", { class: "vercomo-faltas" });
   document.getElementById("barra").after(
     el("div", { id: "aviso-vercomo", class: "aviso-vercomo" }, [
-      `👁 Viendo la app como ${u.verComo} (${u.accesos.length ? u.accesos.join(", ") : "sin módulos"}). Solo cambia lo que se muestra: lo que guardes queda con tu cuenta. `,
-      el("button", { class: "btn btn-sec btn-mini", onclick: () => { try { sessionStorage.removeItem(K_VERCOMO); } catch {} location.hash = "#/"; location.reload(); } }, "Volver a mi cuenta"),
+      el("div", {}, [
+        `👁 Viendo la app como ${u.verComo} (${u.accesos.length ? u.accesos.join(", ") : "sin módulos"}). Solo cambia lo que se muestra: los datos se leen con tu sesión y lo que guardes queda con tu cuenta. `,
+        el("button", { class: "btn btn-sec btn-mini", onclick: () => { try { sessionStorage.removeItem(K_VERCOMO); } catch {} location.hash = "#/"; location.reload(); } }, "Volver a mi cuenta"),
+      ]),
+      faltasBox,
     ])
   );
+  const pintar = (p) => {
+    clear(faltasBox);
+    if (!p.faltas) return faltasBox.append("Revisando sus permisos en SharePoint…");
+    faltasBox.append(
+      p.faltas.length
+        ? `⚠ En SharePoint a esta cuenta le falta: ${p.faltas.join(" · ")}. Esa cuenta verá «Access denied» donde se usen esas listas.`
+        : "✓ Esta cuenta tiene en SharePoint los permisos que necesitan sus módulos."
+    );
+    faltasBox.classList.toggle("mal", !!p.faltas.length);
+  };
+  if (permisosVerComo?.correo === u.verComo && permisosVerComo.faltas) return pintar(permisosVerComo);
+  permisosVerComo = { correo: u.verComo, faltas: null };
+  pintar(permisosVerComo);
+  const NOMBRE = { documentos: "Documentos compartidos", ordenes: "RECEPCIONES", liberaciones: "Liberaciones", pallets: "PalletsRecepcion", recepciones: "Recepciones1", lotes: "Lotes", registros: "Registros", catalogo: "CatalogoParametrosLiberacion", solicitudes: "SolicitudesModificacion", controlPesos: "ControlPesos", parametrosPeso: "ParametrosPeso", temperaturas: "TemperaturasContenedores" };
+  store
+    .revisarPermisos([u.verComo])
+    .then(([r]) => {
+      const faltas = Object.entries(r.listas).filter(([, x]) => !x.ok).map(([l, x]) => `${NOMBRE[l] || l} (${x.necesita}${x.error ? `: ${x.error}` : ""})`);
+      permisosVerComo = { correo: u.verComo, faltas };
+      if (document.getElementById("aviso-vercomo")) pintar(permisosVerComo);
+    })
+    .catch((e) => {
+      permisosVerComo = { correo: u.verComo, faltas: [`no se pudo revisar (${e.message})`] };
+      pintar(permisosVerComo);
+    });
 }
 
 // Registros de Calidad: los ven quienes tienen Calidad, Calidad - Planta o Configuración.
