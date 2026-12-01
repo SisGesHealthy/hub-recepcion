@@ -81,6 +81,10 @@ export const api = {
   async escribirArchivo(carpeta, nombre, texto) {
     await kv.set(`mockfile:${carpeta}/${nombre}`, texto);
   },
+  async opcionesDe() {
+    const { CONFIG } = await import("./config.js");
+    return CONFIG.frutasCompras;
+  },
   async propiedadDeCampo(lista, nombre) {
     return nombre;
   },

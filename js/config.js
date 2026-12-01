@@ -137,11 +137,16 @@ export const CONFIG = {
     ],
   },
 
+  // Compras: frutas de la columna «Fruta» de RECEPCIONES (respaldo si no se
+  // puede leer la lista de opciones de SharePoint; la vigente se lee de ahí).
+  frutasCompras: ["ARANDANO-MP00034", "COCO-MP00005", "COCO BLANQUEADO-COCO418", "DURAZNO-MP00160", "DURAZNO GRADO 8-MP00213", "FRAMBUESA-MP00006", "FRUTILLA-MP00007", "FRUTILLA DESPITONADA PARA PICAR-MP00221", "FRUTILLA DESPITONADA PARA TOPPING-MP00154", "GUANABANA-MP00008", "GUAYABA-MP00003", "LIMÓN MEYER - MP00030", "LULO ENTERO-MP00243", "MANGO-MP00232", "MARACUYA-MP00014", "MARACUYA EN PEPAS EXTERNA - MP00245", "MORA CATEGORIA 1-MP00242", "MORA DE CASTILLA-MP00016", "MORA DESPITONADA-MORA551", "MORA TIPO B-MP00036", "MORTIÑO - MP00238", "MOTA GUANÁBANA-MP00028", "NARANJILLA-MP00019", "NARANJILLA DE JUGO-MP00212", "PAPAYA-MP00020", "PIÑA-MP00022", "PIÑA PELADA - MP00023", "TAMARINDO-MP00027", "TOMATE DE ARBOL-MP00012", "TOMATE DE ÁRBOL 4CM-MP00241"],
+
   // Hub Averías (otra app, integrada en el módulo "averias").
   averias: { url: "https://hub-averias.mttohealthy.workers.dev/" },
 
   accesos: {
     "bodega2@healthyfood.com.ec": ["bodega", "temp", "averias"],
+    "compras@healthyfood.com.ec": ["compras"],
     "calidad@healthyfood.com.ec": ["calidad", "planta", "equipos", "pesos", "averias", "r04", "r05"],
     "calidad2@healthyfood.com.ec": ["calidad", "planta", "equipos", "pesos", "averias", "r04", "r05"],
     // "config" = administrador: configuración y parámetros de peso

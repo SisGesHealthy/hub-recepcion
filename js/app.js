@@ -10,6 +10,7 @@ import { iconoTermometro } from "./temperaturas.js";
 
 const vista = document.getElementById("vista");
 const DEPTOS = {
+  compras: { titulo: "Compras", sub: "Órdenes de recepción de fruta", icono: "🛒", ruta: "#/compras" },
   bodega: { titulo: "Bodega", sub: "Recepción de fruta por pallet", icono: "🚚", ruta: "#/bodega" },
   calidad: { titulo: "Calidad", sub: "Liberación de materia prima", icono: "🧪", ruta: "#/calidad" },
   planta: { titulo: "Calidad - Planta", sub: "Liberación de producto en proceso", icono: "🏭", ruta: "#/planta" },
@@ -203,6 +204,7 @@ async function rutear() {
   else if (seccion === "config") (await import("./configuracion.js")).render(vista);
   else if (seccion === "pesos") (await import("./pesos.js")).render(vista, resto);
   else if (seccion === "temp") (await import("./temperaturas.js")).render(vista, resto);
+  else if (seccion === "compras") (await import("./compras.js")).render(vista);
   else if (seccion === "averias") (await import("./averias.js")).render(vista);
 }
 

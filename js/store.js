@@ -32,7 +32,7 @@ export function getApi() {
 
 // ---------------- usuario y accesos ----------------
 
-export const MODULOS = ["bodega", "calidad", "planta", "equipos", "pesos", "temp", "averias", "config", "r04", "r05"];
+export const MODULOS = ["compras", "bodega", "calidad", "planta", "equipos", "pesos", "temp", "averias", "config", "r04", "r05"];
 const accesosDe = (c) => (c === CONFIG.administrador ? [...MODULOS] : CONFIG.accesos[c] || []);
 
 export function setUsuario(nombre, correo) {
@@ -254,6 +254,122 @@ export function clasificarOrdenes(rows) {
     else g.proximas.push(o);
   }
   return g;
+}
+
+// ---------------- compras: órdenes de recepción ----------------
+
+export async function opcionesFruta() {
+  try {
+    const xs = await api.opcionesDe("ordenes", "Fruta");
+    if (xs.length) {
+      await kv.set("cache:frutas", xs);
+      return xs;
+    }
+  } catch {}
+  return (await kv.get("cache:frutas", null)) || CONFIG.frutasCompras;
+}
+
+// Proveedores del historial (último año): nombre más reciente, frutas en orden
+// de frecuencia y la última cantidad/unidad/hora por fruta (para proponer).
+export async function historialCompras(dias = 365) {
+  const desde = new Date(Date.now() - dias * 86400000);
+  let rows;
+  try {
+    rows = await api.items("ordenes", { where: [["Created", "ge", desde]], orderby: "ID asc", top: 5000, select: ["ID", "Proveedor", "Fruta", "CantidadProgramada", "Unidad", "FechaProgramada", "Estado"] });
+    await kv.set("cache:histCompras", rows);
+  } catch {
+    rows = await kv.get("cache:histCompras", []);
+  }
+  const por = new Map();
+  for (const r of rows) {
+    const nombre = (r.Proveedor || "").trim().replace(/\s+/g, " ");
+    if (!nombre || r.Estado === "Cancelada") continue;
+    const k = norm(nombre);
+    const p = por.get(k) || { nombre, n: 0, cuenta: {}, ultimas: {} };
+    p.nombre = nombre;
+    p.n++;
+    if (r.Fruta) {
+      p.cuenta[r.Fruta] = (p.cuenta[r.Fruta] || 0) + 1;
+      p.ultimas[r.Fruta] = {
+        cantidad: r.CantidadProgramada,
+        unidad: r.Unidad,
+        hora: r.FechaProgramada ? new Date(r.FechaProgramada).toLocaleTimeString("es-EC", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false }) : null,
+      };
+    }
+    por.set(k, p);
+  }
+  const proveedores = [...por.values()]
+    .map((p) => ({ ...p, frutas: Object.entries(p.cuenta).sort((a, b) => b[1] - a[1]).map(([f]) => f) }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  return { proveedores };
+}
+
+export async function ordenesCompras(desde, hasta) {
+  return api.items("ordenes", {
+    where: [["FechaProgramada", "ge", new Date(diaASP(desde))], ["FechaProgramada", "lt", new Date(diaASP(sumarDias(hasta, 1)))]],
+    orderby: "FechaProgramada asc",
+    top: 1000,
+  });
+}
+
+// ID_N = n.º de orden del día + día + mes de la fecha programada (20112 = 2.ª del 01/12).
+const sufijoIdn = (dia) => dia.slice(8, 10) + dia.slice(5, 7);
+async function ordenesDelDia(dia) {
+  return api.items("ordenes", { where: [["FechaProgramada", "ge", new Date(diaASP(dia))], ["FechaProgramada", "lt", new Date(diaASP(sumarDias(dia, 1)))]], top: 500, select: ["ID", "OData__x0049_D2", "Estado"] });
+}
+export async function siguienteIdn(dia, excluirId = null) {
+  const suf = sufijoIdn(dia);
+  const ns = (await ordenesDelDia(dia))
+    .filter((o) => o.ID !== excluirId && String(o.OData__x0049_D2 || "").endsWith(suf))
+    .map((o) => Number(String(o.OData__x0049_D2).slice(0, -4)) || 0);
+  return `${Math.max(0, ...ns) + 1}${suf}`;
+}
+const fechaHora = (dia, hora) => new Date(`${dia}T${hora}:00-05:00`).toISOString();
+
+// Se guarda en línea (no en la cola): el n.º de orden debe ser único y lo ven
+// Calidad y Bodega al instante. Si dos se crean a la vez, la segunda se renumera.
+export async function crearOrdenCompras({ proveedor, fruta, cantidad, unidad, fecha, hora, obs }) {
+  const idn = await siguienteIdn(fecha);
+  const item = await api.add("ordenes", {
+    Proveedor: proveedor,
+    Fruta: fruta,
+    CantidadProgramada: cantidad,
+    Unidad: unidad || "KG",
+    FechaProgramada: fechaHora(fecha, hora),
+    ObservacionesCompras: obs || null,
+    Estado: "Programada",
+    Estado_calidad: "Pendiente",
+    OData__x0049_D2: Number(idn),
+  });
+  const choque = (await ordenesDelDia(fecha)).filter((o) => String(o.OData__x0049_D2) === idn && o.ID !== item.ID && o.ID < item.ID);
+  if (choque.length) {
+    const otro = await siguienteIdn(fecha, item.ID);
+    await api.update("ordenes", item.ID, { OData__x0049_D2: Number(otro) });
+    return otro;
+  }
+  return idn;
+}
+
+// Editar una orden programada. Si cambia el día y Calidad aún no la analizó,
+// se le da el n.º del nuevo día; ya liberada, no se mueve de día.
+export async function editarOrdenCompras(orden, { proveedor, fruta, cantidad, unidad, fecha, hora, obs }) {
+  const liberada = (orden.Estado_calidad || "Pendiente") !== "Pendiente";
+  const diaAntes = diaISO(orden.FechaProgramada);
+  if (liberada && fecha !== diaAntes) throw new Error("Calidad ya analizó esta orden: no se puede mover a otro día.");
+  const campos = {
+    CantidadProgramada: cantidad,
+    Unidad: unidad || "KG",
+    FechaProgramada: fechaHora(fecha, hora),
+    ObservacionesCompras: obs || null,
+    ...(liberada ? {} : { Proveedor: proveedor, Fruta: fruta }),
+  };
+  let idn = String(orden.OData__x0049_D2);
+  if (fecha !== diaAntes) {
+    idn = await siguienteIdn(fecha, orden.ID);
+    campos.OData__x0049_D2 = Number(idn);
+  }
+  await api.update("ordenes", orden.ID, campos);
+  return idn;
 }
 
 export async function cancelarOrden(orden) {
@@ -1537,12 +1653,14 @@ function aplicarConfig(cfg) {
         // v3: Averías para todas las cuentas que ya tenían acceso (bodega reporta, Calidad libera).
         if (!(cfg.accesosVersion >= 3) && mods.length && !mods.includes("averias")) mods = [...mods, "averias"];
         // v4: Registros R04/R05 para quienes ya los veían (Calidad, Planta, Configuración).
+        // (v5: módulo Compras para compras@, más abajo.)
         if (!(cfg.accesosVersion >= 4) && ["calidad", "planta", "config"].some((m) => mods.includes(m))) mods = [...new Set([...mods, "r04", "r05"])];
         // v5: Liberación de equipos para quienes tienen Calidad - Planta.
         if (!(cfg.accesosVersion >= 5) && mods.includes("planta") && !mods.includes("equipos")) mods = [...mods, "equipos"];
         return [k.trim().toLowerCase(), mods];
       })
     );
+    if (!(cfg.accesosVersion >= 5) && !CONFIG.accesos["compras@healthyfood.com.ec"]) CONFIG.accesos["compras@healthyfood.com.ec"] = ["compras"];
     if (usuario) usuario.accesos = accesosDe(usuario.verComo || usuario.correo);
   }
   if (cfg?.responsablesPlanta?.length) CONFIG.responsablesPlanta = cfg.responsablesPlanta;
@@ -1758,6 +1876,7 @@ export async function completarParada(registro, extra) {
 // ---------------- revisión de permisos de SharePoint ----------------
 // Listas que necesita cada módulo y con qué nivel.
 export const REQUISITOS = {
+  compras: { ordenes: "editar" },
   bodega: { ordenes: "editar", liberaciones: "leer", pallets: "editar", recepciones: "editar" },
   calidad: { ordenes: "editar", liberaciones: "editar", recepciones: "leer", pallets: "leer" },
   planta: { lotes: "editar", registros: "editar", catalogo: "leer", solicitudes: "editar" },

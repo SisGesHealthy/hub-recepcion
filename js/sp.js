@@ -158,6 +158,12 @@ export const api = {
     return (await res.text()).trim();
   },
 
+  // Opciones de una columna de elección (ej. «Fruta» de RECEPCIONES).
+  async opcionesDe(lista, campo) {
+    const f = await spFetch(`${listUrl(lista)}/fields/getbyinternalnameortitle('${encodeURIComponent(campo)}')?$select=Choices`);
+    return f?.Choices || [];
+  },
+
   // Nombre de propiedad REST de una columna buscada por su título visible o
   // nombre interno (columnas agregadas a mano: no sabemos cómo las nombró
   // SharePoint). Los que empiezan con "_" llevan el prefijo "OData_".
