@@ -183,6 +183,8 @@ body.modo-averias .vista { padding: 0; max-width: none; }
 .ratio.bajo, .ratio.alto { color: var(--rojo); }
 .ratio.ok { color: var(--verde); }
 .referencia { margin-top: 12px; font-size: 13px; color: var(--dim); }
+.paradas { overflow-x: auto; }
+.paradas .td-acciones { display: flex; flex-direction: column; gap: 4px; align-items: stretch; }
 .referencia table, .paradas table { width: 100%; border-collapse: collapse; margin-top: 4px; }
 .referencia th, .referencia td, .paradas th, .paradas td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
 .paradas td.fuera { color: var(--rojo); font-weight: 700; background: var(--err-bg); }

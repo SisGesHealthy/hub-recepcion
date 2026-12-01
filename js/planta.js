@@ -543,7 +543,7 @@ async function pantallaLote(vista, id, prodDe) {
     };
     tabla.appendChild(
       el("table", {}, [
-        el("tr", {}, ["Parada", "°Bx", "pH", "Acidez", "Ratio", "Liberación", "Resp.", "", "", ...(st.esAdministrador() ? [""] : [])].map((x) => el("th", {}, x))),
+        el("tr", {}, ["Parada", "°Bx", "pH", "Acidez", "Ratio", "Liberación", "Resp.", "", ""].map((x) => el("th", {}, x))),
         ...paradas.map((p) => {
           const ex = extras.get(p) || {};
           return el("tr", {}, [
@@ -557,16 +557,17 @@ async function pantallaLote(vista, id, prodDe) {
             el("td", {}, p.pendiente ? "↻" : "✓"),
             el(
               "td",
-              {},
-              !p.ID
+              { class: "td-acciones" },
+              [!p.ID
                 ? ""
                 : st.pendienteCalidad(ex) && st.esCalidad() && !solPend.has(p.ID)
                   ? el("button", { class: "btn btn-amarillo btn-mini", type: "button", onclick: () => completarCalidad(p) }, "Completar")
                 : solPend.has(p.ID)
                   ? el("a", { class: "btn btn-sec btn-mini", href: "#/planta/solicitudes", title: solPend.get(p.ID).Resumen || "" }, "⏳ Cambio pendiente")
-                  : el("button", { class: `btn ${st.paradaIncompleta(ex) ? "btn-amarillo" : "btn-sec"} btn-mini`, type: "button", onclick: () => modificar(p) }, st.esAprobador("planta") ? (st.paradaIncompleta(ex) ? "Completar" : "✎ Editar") : st.paradaIncompleta(ex) ? "Solicitar completar" : "Solicitar cambio")
+                  : el("button", { class: `btn ${st.paradaIncompleta(ex) ? "btn-amarillo" : "btn-sec"} btn-mini`, type: "button", onclick: () => modificar(p) }, st.esAprobador("planta") ? (st.paradaIncompleta(ex) ? "Completar" : "✎ Editar") : st.paradaIncompleta(ex) ? "Solicitar completar" : "Solicitar cambio"),
+              // Eliminar (solo Sistemas): en la misma celda para que no quede fuera de la pantalla.
+              p.ID && st.esAdministrador() ? el("button", { class: "btn btn-sec btn-mini btn-borrar", type: "button", title: "Eliminar parada (solo Sistemas)", onclick: () => eliminarParada(p) }, "🗑 Eliminar") : null]
             ),
-            st.esAdministrador() ? el("td", {}, p.ID ? el("button", { class: "btn btn-sec btn-mini btn-borrar", type: "button", title: "Eliminar parada (solo Sistemas)", onclick: () => eliminarParada(p) }, "🗑") : "") : null,
           ]);
         }),
       ])
