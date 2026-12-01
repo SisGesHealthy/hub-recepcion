@@ -1574,10 +1574,28 @@ export async function ultimoRegistroDeProducto(prod) {
 }
 
 // Etiqueta de parada como en el Excel: 3 · repetición → 3.1, 3.2…
-export function etiquetaParada(r, numRep) {
-  const n = r.field_1 ?? "";
-  if (!r.Repeticion) return String(n);
-  return `${n}.${numRep || 1}`;
+// Parada = «día.parada»: 1.1, 1.2 … el primer día de producción del lote;
+// 2.1, 2.2 … si el mismo lote sigue otro día. Una corrección (re-medición de
+// una parada fuera de rango) lleva -C: 1.2-C1, 1.2-C2.
+export function etiquetaParada(r, numRep, dia = 1) {
+  const base = `${dia || 1}.${r.field_1 ?? ""}`;
+  return r.Repeticion ? `${base}-C${numRep || 1}` : base;
+}
+
+// Día de producción del lote: posición de su fecha entre las fechas de
+// producción del mismo código de lote y producto.
+function diaEnFechas(fechas, dia) {
+  const i = [...new Set(fechas)].sort().indexOf(dia);
+  return i < 0 ? 1 : i + 1;
+}
+export async function diaDeLote(lote) {
+  try {
+    const rows = await api.items("lotes", { where: [["Title", "eq", lote.Title]], top: 200 });
+    const mismos = rows.filter((l) => (l.Producto_x002d_CODId || null) === (lote.Producto_x002d_CODId || null));
+    return diaEnFechas(mismos.map((l) => diaISO(l.Fechadeproducci_x00f3_n)), diaISO(lote.Fechadeproducci_x00f3_n));
+  } catch {
+    return 1;
+  }
 }
 
 export function evaluarRango(prod, v) {
@@ -1829,6 +1847,16 @@ export async function reporteLiberaciones(desde, hasta) {
     return cands.find((l) => (l.Producto_x002d_CODId || null) === (p?.ID || null)) || cands[0];
   };
   const prodDe = (r) => cat.find((c) => (c.Ordenamiento || "").trim() === (r.COD_Producto || "").trim()) || null;
+  // Fechas de producción de cada código de lote + producto (para «día.parada»).
+  const titulos = [...new Set(regs.map((r) => r.Title).filter(Boolean))];
+  const lotesPorTitulo = new Map(
+    await Promise.all(titulos.map(async (t) => [t, await api.items("lotes", { where: [["Title", "eq", t]], top: 200, select: ["ID", "Title", "Producto_x002d_CODId", "Fechadeproducci_x00f3_n"] }).catch(() => [])]))
+  );
+  const diaDe = (r) => {
+    const cat = prodDe(r)?.ID || null;
+    const fechas = (lotesPorTitulo.get(r.Title) || []).filter((l) => (l.Producto_x002d_CODId || null) === cat).map((l) => diaISO(l.Fechadeproducci_x00f3_n));
+    return diaEnFechas(fechas, diaISO(r.Fecha_produccion));
+  };
 
   // Orden: fecha de producción, lote, parada, repetición.
   regs.sort((a, b) =>
@@ -1870,7 +1898,7 @@ export async function reporteLiberaciones(desde, hasta) {
     const cnt = (k) => N(nl[k] || null);
     return [
       N(i + 1), S(""), S(""), S(prod?.Title || ofDelLote(lote)?.codigo || ""), S(prod?.field_1 || (ofDelLote(lote) ? `${ofDelLote(lote).producto} (sin catálogo)` : "")), S(prod?.field_2 || ""), S(r.Title),
-      S(etiquetaParada(r, ex(r, "numRep"))), D(lote?.field_2), D(cad), S(alerta), S(nombreResponsable(r.field_9)),
+      S(etiquetaParada(r, ex(r, "numRep"), diaDe(r))), D(lote?.field_2), D(cad), S(alerta), S(nombreResponsable(r.field_9)),
       N(r.field_2), N(r.field_3), N(r.field_4), N(r.field_8 != null ? Math.round(r.field_8 * 100) / 100 : null), N(r.field_6), N(r.field_5), N(r.field_7),
       cnt("brix"), cnt("ph"), cnt("acidez"), N(null), N(null), N(null),
       S(ex(r, "color")), S(ex(r, "olor")), S(ex(r, "sabor")), S(""),

@@ -383,6 +383,9 @@ async function pantallaLote(vista, id, prodDe) {
   } catch {}
   if (!lote) return vacio(vista, "Lote no encontrado (sin conexión o eliminado). Vuelve a la lista.");
   const prod = prodDe(lote);
+  // Día de producción de este lote (para «día.parada»: 1.1, 2.1…).
+  const diaN = await st.diaDeLote(lote);
+  const et = (p, r) => st.etiquetaParada(p, r, diaN);
   const cols = await st.columnasRegistros();
   const faltanCols = Object.entries(cols).filter(([, p]) => !p).map(([k]) => CONFIG.registrosExtra[k]);
   const tabla = el("div", { class: "paradas" });
@@ -472,10 +475,10 @@ async function pantallaLote(vista, id, prodDe) {
     return reps.length ? Math.max(...reps) + 1 : 1;
   };
   function etiquetaActual() {
-    if (tipo.value === "nueva") return { parada: siguienteParada(), repeticion: false, numRep: null, texto: `Parada ${siguienteParada()}` };
+    if (tipo.value === "nueva") return { parada: siguienteParada(), repeticion: false, numRep: null, texto: `Parada ${diaN}.${siguienteParada()}` };
     const n = Number(tipo.value);
     const r = sigRep(n);
-    return { parada: n, repeticion: true, numRep: r, texto: `Parada ${n}.${r} · repetición de la ${n}` };
+    return { parada: n, repeticion: true, numRep: r, texto: `Parada ${diaN}.${n}-C${r} · corrección de la ${diaN}.${n}` };
   }
   const pintarTipo = () => (nParada.textContent = etiquetaActual().texto);
   tipo.addEventListener("change", pintarTipo);
@@ -494,7 +497,7 @@ async function pantallaLote(vista, id, prodDe) {
       return;
     }
     let base = paradas.length ? paradas[paradas.length - 1] : null;
-    let origen = base ? `parada ${st.etiquetaParada(base, extras.get(base)?.numRep)} de este lote` : "";
+    let origen = base ? `parada ${et(base, extras.get(base)?.numRep)} de este lote` : "";
     let ex = base ? extras.get(base) : null;
     const conDatos = (e) => e && (e.color || e.pcc1 || e.pproDesinf);
     if (!conDatos(ex)) {
@@ -528,7 +531,7 @@ async function pantallaLote(vista, id, prodDe) {
     paradas.sort((a, b) => (a.field_1 || 0) - (b.field_1 || 0) || (a.Repeticion ? 1 : 0) - (b.Repeticion ? 1 : 0) || (extras.get(a)?.numRep || 0) - (extras.get(b)?.numRep || 0));
     // opciones del tipo de parada
     clear(tipo);
-    tipo.append(el("option", { value: "nueva" }, `Nueva: parada ${siguienteParada()}`), ...numeros().map((n) => el("option", { value: String(n) }, `Repetir parada ${n} (→ ${n}.${sigRep(n)})`)));
+    tipo.append(el("option", { value: "nueva" }, `Nueva: parada ${diaN}.${siguienteParada()}`), ...numeros().map((n) => el("option", { value: String(n) }, `Corrección de la parada ${diaN}.${n} (→ ${diaN}.${n}-C${sigRep(n)})`)));
     pintarTipo();
     pintarTabla();
     pintarMicro();
@@ -547,7 +550,7 @@ async function pantallaLote(vista, id, prodDe) {
         ...paradas.map((p) => {
           const ex = extras.get(p) || {};
           return el("tr", {}, [
-            el("td", {}, st.etiquetaParada(p, ex.numRep)),
+            el("td", {}, et(p, ex.numRep)),
             celda(p.field_2, prod?.field_3, prod?.field_4),
             celda(p.field_3, prod?.field_5, prod?.field_6),
             celda(p.field_4, prod?.field_7, prod?.field_8),
@@ -587,7 +590,7 @@ async function pantallaLote(vista, id, prodDe) {
     const ant = paradas.filter((x) => x !== p && !st.pendienteCalidad(extras.get(x))).pop();
     if (ant) {
       base = extras.get(ant);
-      origen = `la parada ${st.etiquetaParada(ant, extras.get(ant)?.numRep)} de este lote`;
+      origen = `la parada ${et(ant, extras.get(ant)?.numRep)} de este lote`;
     } else {
       const ult = await st.ultimoRegistroDeProducto(prod);
       const e2 = ult ? await st.extrasDe(ult) : null;
@@ -611,7 +614,7 @@ async function pantallaLote(vista, id, prodDe) {
     const p2 = mk(CONFIG.opciones.control, val("pcc2"));
     const ok = el("input", { type: "checkbox" });
     const b = el("button", { class: "btn btn-verde btn-xl" }, "Guardar");
-    const h = hoja(`Completar parada ${st.etiquetaParada(p, ex.numRep)}`, [
+    const h = hoja(`Completar parada ${et(p, ex.numRep)}`, [
       el("p", { class: "sub" }, `°Bx ${p.field_2 ?? "—"} · pH ${p.field_3 ?? "—"} · acidez ${p.field_4 ?? "—"} · ${st.nombreResponsable(p.field_9)}`),
       el("fieldset", { class: "bloque-confirmar" }, [
         el("legend", {}, "Sensorial y controles (pendiente de Calidad)"),
@@ -631,7 +634,7 @@ async function pantallaLote(vista, id, prodDe) {
       b.disabled = true;
       await st.completarParada(p, extra);
       h.cerrar();
-      toast(`Parada ${st.etiquetaParada(p, ex.numRep)} completada por Calidad`);
+      toast(`Parada ${et(p, ex.numRep)} completada por Calidad`);
       await st.subirAhora();
       await cargar();
     });
@@ -640,7 +643,7 @@ async function pantallaLote(vista, id, prodDe) {
   // Eliminar una parada (solo Sistemas), con justificación y copia de respaldo.
   async function eliminarParada(p) {
     const ex = extras.get(p) || {};
-    const etiqueta = st.etiquetaParada(p, ex.numRep);
+    const etiqueta = et(p, ex.numRep);
     const just = el("textarea", { rows: "3", placeholder: "¿Por qué se elimina? (ej. parada registrada dos veces)" });
     const btn = el("button", { class: "btn btn-rojo btn-xl" }, `Eliminar parada ${etiqueta}`);
     const h = hoja(`Eliminar parada ${etiqueta}`, [
@@ -669,7 +672,7 @@ async function pantallaLote(vista, id, prodDe) {
   async function modificar(p) {
     const ex = extras.get(p) || {};
     const aprobador = st.esAprobador("planta");
-    const etiqueta = st.etiquetaParada(p, ex.numRep);
+    const etiqueta = et(p, ex.numRep);
     const referencia = `Lote ${lote.Title} · parada ${etiqueta} · ${st.fmtDia(st.diaISO(lote.Fechadeproducci_x00f3_n))}`;
     // [clave, etiqueta, propiedad SharePoint, tipo, valor actual]
     const defs = [
