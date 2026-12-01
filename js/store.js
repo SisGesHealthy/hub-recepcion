@@ -265,6 +265,18 @@ export async function cancelarOrden(orden) {
 
 // Recepciones "En Proceso" en SharePoint → botón "Continuar" en vez de crear
 // una segunda recepción para la misma orden (la Power App dejaba 6 colgadas).
+// Órdenes por número (ID_N), cualquier estado: para mostrar en Bodega las que
+// tienen una recepción abierta aunque la orden figure como Completada.
+export async function ordenesPorIdn(idns) {
+  const out = [];
+  for (const idn of idns) {
+    try {
+      out.push(...(await api.items("ordenes", { where: [["OData__x0049_D2", "eq", idn]], orderby: "ID desc", top: 1 })));
+    } catch {}
+  }
+  return out;
+}
+
 export async function recepcionesEnProceso() {
   try {
     const rows = await api.items("recepciones", { where: [["Estado", "eq", "En Proceso"]], top: 200 });
@@ -379,6 +391,12 @@ export async function iniciarRecepcion(orden, previa = null) {
     rec.reabierta = true;
     rec.nPrevios = previa.pallets.length;
     await encolar({ tipo: "update", lista: "recepciones", id: previa.item.ID, campos: { Estado: "En Proceso", EstadoAnterior: "Reabierta" } });
+    // La orden vuelve a "Programada" mientras se reabre (si se entró por el
+    // botón Atrás o un enlace con la orden ya Completada, quedaba oculta a Bodega).
+    if (orden.Estado !== "Programada") {
+      await encolar({ tipo: "update", lista: "ordenes", id: orden.ID, campos: { Estado: "Programada" } });
+      await parcharOrdenLocal(orden.ID, { Estado: "Programada" });
+    }
   } else {
     await encolar({
       tipo: "add",

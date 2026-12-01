@@ -45,7 +45,13 @@ async function pantallaOrdenes(vista) {
     const localPorIdn = new Map(locales.map((r) => [r.idn, r]));
     aviso.className = offline ? "aviso" : "aviso hidden";
     aviso.textContent = offline ? "Sin conexión: mostrando la última lista descargada. Lo que registres se sube al volver la señal." : "";
-    const vivas = rows.filter((o) => o.Estado === "Programada");
+    // También las órdenes con una recepción abierta aunque figuren Completadas
+    // (ej. se reabrió con el botón Atrás): si no, quedaban ocultas para Bodega.
+    const faltan = [...enProceso].filter((idn) => !rows.some((o) => st.idnDe(o) === idn));
+    const extra = faltan.length && !offline ? (await st.ordenesPorIdn(faltan)).filter((o) => o.Estado !== "Cancelada") : [];
+    // En la copia local, para que "Continuar" la encuentre.
+    if (extra.length) await kv.set("cache:ordenes", [...(await kv.get("cache:ordenes", [])).filter((o) => !extra.some((e) => e.ID === o.ID)), ...extra]);
+    const vivas = [...rows.filter((o) => o.Estado === "Programada"), ...extra];
     const g = st.clasificarOrdenes(vivas);
     clear(lista);
     if (!vivas.length) return vacio(lista, "No hay órdenes programadas.");
