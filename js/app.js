@@ -204,7 +204,7 @@ async function rutear() {
   else if (seccion === "config") (await import("./configuracion.js")).render(vista);
   else if (seccion === "pesos") (await import("./pesos.js")).render(vista, resto);
   else if (seccion === "temp") (await import("./temperaturas.js")).render(vista, resto);
-  else if (seccion === "compras") (await import("./compras.js")).render(vista);
+  else if (seccion === "compras") (await import("./compras.js")).render(vista, resto);
   else if (seccion === "averias") (await import("./averias.js")).render(vista);
 }
 

@@ -350,26 +350,58 @@ export async function crearOrdenCompras({ proveedor, fruta, cantidad, unidad, fe
   return idn;
 }
 
-// Editar una orden programada. Si cambia el día y Calidad aún no la analizó,
-// se le da el n.º del nuevo día; ya liberada, no se mueve de día.
+// ¿Bodega ya recibió (o está recibiendo) esta orden? Entonces los cambios van
+// por solicitud; antes, Compras corrige libremente.
+export async function ordenRecibida(orden) {
+  if (orden.Estado === "Completada") return true;
+  try {
+    return (await api.items("recepciones", { where: [["ID_1", "eq", orden.OData__x0049_D2]], top: 1 })).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+// Editar una orden aún no recibida. Si cambia el día y Calidad no la analizó,
+// toma el n.º del nuevo día; si ya hay liberación, el n.º se mantiene (es el
+// que la vincula) y la liberación se corrige si cambió proveedor o fruta.
 export async function editarOrdenCompras(orden, { proveedor, fruta, cantidad, unidad, fecha, hora, obs }) {
+  if (await ordenRecibida(orden)) throw new Error("Bodega ya recibió esta orden: el cambio va por solicitud.");
   const liberada = (orden.Estado_calidad || "Pendiente") !== "Pendiente";
   const diaAntes = diaISO(orden.FechaProgramada);
-  if (liberada && fecha !== diaAntes) throw new Error("Calidad ya analizó esta orden: no se puede mover a otro día.");
   const campos = {
+    Proveedor: proveedor,
+    Fruta: fruta,
     CantidadProgramada: cantidad,
     Unidad: unidad || "KG",
     FechaProgramada: fechaHora(fecha, hora),
     ObservacionesCompras: obs || null,
-    ...(liberada ? {} : { Proveedor: proveedor, Fruta: fruta }),
   };
   let idn = String(orden.OData__x0049_D2);
-  if (fecha !== diaAntes) {
+  if (fecha !== diaAntes && !liberada) {
     idn = await siguienteIdn(fecha, orden.ID);
     campos.OData__x0049_D2 = Number(idn);
   }
   await api.update("ordenes", orden.ID, campos);
+  if (liberada && (proveedor !== (orden.Proveedor || "").trim() || fruta !== orden.Fruta)) {
+    const lib = (await api.items("liberaciones", { where: [["ID_1", "eq", orden.OData__x0049_D2]], orderby: "ID desc", top: 1 }))[0];
+    if (lib) await api.update("liberaciones", lib.ID, { Proveedor: proveedor, Fruta: fruta });
+  }
   return idn;
+}
+
+// Cambios a una orden YA recibida: lista [{campo, etiqueta, antes, despues}].
+export function cambiosOrden(orden, { proveedor, fruta, cantidad, unidad, fecha, hora, obs }) {
+  const iso = fechaHora(fecha, hora);
+  const mismaFecha = orden.FechaProgramada && new Date(orden.FechaProgramada).getTime() === new Date(iso).getTime();
+  const fmt = (x) => new Date(x).toLocaleString("es-EC", { timeZone: TZ, dateStyle: "short", timeStyle: "short" });
+  return [
+    { campo: "Proveedor", etiqueta: "Proveedor", antes: (orden.Proveedor || "").trim() || null, despues: proveedor },
+    { campo: "Fruta", etiqueta: "Fruta", antes: orden.Fruta || null, despues: fruta },
+    { campo: "CantidadProgramada", etiqueta: "Cantidad programada", antes: orden.CantidadProgramada ?? null, despues: cantidad },
+    { campo: "Unidad", etiqueta: "Unidad", antes: orden.Unidad || null, despues: unidad },
+    ...(mismaFecha ? [] : [{ campo: "FechaProgramada", etiqueta: `Fecha programada (${orden.FechaProgramada ? fmt(orden.FechaProgramada) : "—"} → ${fmt(iso)})`, antes: orden.FechaProgramada || null, despues: iso }]),
+    { campo: "ObservacionesCompras", etiqueta: "Observaciones", antes: orden.ObservacionesCompras || null, despues: obs || null },
+  ].filter((c) => c.campo === "FechaProgramada" || (c.antes ?? null) !== (c.despues ?? null));
 }
 
 export async function cancelarOrden(orden) {
@@ -1928,7 +1960,7 @@ async function efectosColaterales(lista, cambios) {
   if (e) await encolar({ tipo: "updateWhere", lista: "ordenes", where: [["OData__x0049_D2", "eq", e.idn]], campos: { Estado_calidad: e.despues }, opcional: true });
 }
 
-export const NOMBRES_MODULO = { planta: "Calidad - Planta", calidad: "Calidad (MP) · liberaciones", recepcion: "Lote e ingreso de recepciones" };
+export const NOMBRES_MODULO = { planta: "Calidad - Planta", calidad: "Calidad (MP) · liberaciones", recepcion: "Lote e ingreso de recepciones", compras: "Compras · órdenes de recepción" };
 
 export function esAprobador(modulo, correo = correoVista()) {
   const c = (correo || "").toLowerCase();

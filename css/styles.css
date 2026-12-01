@@ -523,6 +523,8 @@ a.control-fila { color: inherit; text-decoration: none; }
 .orden.cancelada { opacity: .55; }
 .orden-acciones { flex-direction: column; align-items: stretch; gap: 4px; }
 .id-orden { font-weight: 700; color: var(--azul); }
+.img-prev { margin: 10px 0; border: 1px solid var(--border); border-radius: 10px; overflow: auto; max-height: 60vh; }
+.img-canvas { width: 100%; height: auto; display: block; }
 .check-linea { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--dim); margin: 4px 0; }
 .en-curso { display: flex; flex-direction: column; gap: 6px; }
 .en-curso-fila { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

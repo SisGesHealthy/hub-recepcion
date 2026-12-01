@@ -124,6 +124,8 @@ export const CONFIG = {
     calidad: ["calidad@healthyfood.com.ec", "sistemasdegestion@healthyfood.com.ec"],
     // Lote y n.º de ingreso de una recepción ya asignados por Bodega.
     recepcion: ["calidad@healthyfood.com.ec", "calidad2@healthyfood.com.ec"],
+    // Órdenes de recepción ya recibidas por Bodega (antes se editan libremente).
+    compras: ["compras@healthyfood.com.ec", "sistemasdegestion@healthyfood.com.ec"],
   },
 
   // Registro M.ASC.02R04: la columna R es un correlativo fijo de las
