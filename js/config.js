@@ -196,6 +196,7 @@ export const CONFIG = {
     incidente: "DetalleIncidente",
     correcciones: "Correcciones",
     numRep: "NumRepeticion",
+    numEncime: "NumEncime", // encime de una parada: 1.1.1, 1.1.2
   },
   opciones: {
     sensorial: ["OK", "No conforme"],

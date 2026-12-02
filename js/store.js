@@ -1575,10 +1575,11 @@ export async function ultimoRegistroDeProducto(prod) {
 
 // Etiqueta de parada como en el Excel: 3 · repetición → 3.1, 3.2…
 // Parada = «día.parada»: 1.1, 1.2 … el primer día de producción del lote;
-// 2.1, 2.2 … si el mismo lote sigue otro día. Una corrección (re-medición de
-// una parada fuera de rango) lleva -C: 1.2-C1, 1.2-C2.
-export function etiquetaParada(r, numRep, dia = 1) {
-  const base = `${dia || 1}.${r.field_1 ?? ""}`;
+// 2.1, 2.2 … si el mismo lote sigue otro día. Un encime de una parada suma un
+// tercer dígito: 1.1.1, 1.1.2. Una corrección (re-medición fuera de rango)
+// lleva -C: 1.2-C1, 1.1.1-C1.
+export function etiquetaParada(r, numRep, dia = 1, numEncime = null) {
+  const base = `${dia || 1}.${r.field_1 ?? ""}${numEncime ? `.${numEncime}` : ""}`;
   return r.Repeticion ? `${base}-C${numRep || 1}` : base;
 }
 
@@ -1645,6 +1646,7 @@ export async function registrarParada(lote, prod, v) {
   const clave = [["Title", "eq", lote.Title], ["field_1", "eq", v.parada], ["Repeticion", "eq", !!v.repeticion], ["Fecha_produccion", "eq", new Date(lote.Fechadeproducci_x00f3_n)]];
   if (prod?.Ordenamiento) clave.push(["COD_Producto", "eq", prod.Ordenamiento]); // mismo código de lote, otro producto
   if (cols.numRep && v.extra?.numRep) clave.push([cols.numRep, "eq", v.extra.numRep]);
+  if (cols.numEncime && v.extra?.numEncime) clave.push([cols.numEncime, "eq", v.extra.numEncime]);
   await encolar({ tipo: "add", lista: "registros", clave, campos });
   await kv.set("ultimoResponsablePlanta", v.responsable);
   return { campos, faltan };
@@ -1864,6 +1866,7 @@ export async function reporteLiberaciones(desde, hasta) {
     (a.Title || "").localeCompare(b.Title || "") ||
     String(a.COD_Producto || "").localeCompare(String(b.COD_Producto || "")) ||
     (a.field_1 || 0) - (b.field_1 || 0) ||
+    (ex(a, "numEncime") || 0) - (ex(b, "numEncime") || 0) ||
     (a.Repeticion ? 1 : 0) - (b.Repeticion ? 1 : 0) ||
     (ex(a, "numRep") || 0) - (ex(b, "numRep") || 0) ||
     a.ID - b.ID
@@ -1872,7 +1875,7 @@ export async function reporteLiberaciones(desde, hasta) {
   // T–Y "mediciones no liberadas": en la última medición de cada parada, cuántas
   // anteriores de esa misma parada salieron fuera de rango en cada parámetro.
   const grupos = {};
-  for (const r of regs) (grupos[`${r.COD_Producto || ""}|${r.Title}|${diaISO(r.Fecha_produccion)}|${r.field_1}`] ||= []).push(r);
+  for (const r of regs) (grupos[`${r.COD_Producto || ""}|${r.Title}|${diaISO(r.Fecha_produccion)}|${r.field_1}|${ex(r, "numEncime") || 0}`] ||= []).push(r);
   const noLib = new Map();
   for (const g of Object.values(grupos)) {
     if (g.length < 2) continue;
@@ -1898,7 +1901,7 @@ export async function reporteLiberaciones(desde, hasta) {
     const cnt = (k) => N(nl[k] || null);
     return [
       N(i + 1), S(""), S(""), S(prod?.Title || ofDelLote(lote)?.codigo || ""), S(prod?.field_1 || (ofDelLote(lote) ? `${ofDelLote(lote).producto} (sin catálogo)` : "")), S(prod?.field_2 || ""), S(r.Title),
-      S(etiquetaParada(r, ex(r, "numRep"), diaDe(r))), D(lote?.field_2), D(cad), S(alerta), S(nombreResponsable(r.field_9)),
+      S(etiquetaParada(r, ex(r, "numRep"), diaDe(r), ex(r, "numEncime"))), D(lote?.field_2), D(cad), S(alerta), S(nombreResponsable(r.field_9)),
       N(r.field_2), N(r.field_3), N(r.field_4), N(r.field_8 != null ? Math.round(r.field_8 * 100) / 100 : null), N(r.field_6), N(r.field_5), N(r.field_7),
       cnt("brix"), cnt("ph"), cnt("acidez"), N(null), N(null), N(null),
       S(ex(r, "color")), S(ex(r, "olor")), S(ex(r, "sabor")), S(""),

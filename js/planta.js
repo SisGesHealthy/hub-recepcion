@@ -385,7 +385,7 @@ async function pantallaLote(vista, id, prodDe) {
   const prod = prodDe(lote);
   // Día de producción de este lote (para «día.parada»: 1.1, 2.1…).
   const diaN = await st.diaDeLote(lote);
-  const et = (p, r) => st.etiquetaParada(p, r, diaN);
+  const et = (p, r) => st.etiquetaParada(p, r, diaN, extras.get(p)?.numEncime);
   const cols = await st.columnasRegistros();
   const faltanCols = Object.entries(cols).filter(([, p]) => !p).map(([k]) => CONFIG.registrosExtra[k]);
   const tabla = el("div", { class: "paradas" });
@@ -470,15 +470,28 @@ async function pantallaLote(vista, id, prodDe) {
 
   const numeros = () => [...new Set(paradas.map((p) => p.field_1 || 0))].sort((a, b) => a - b);
   const siguienteParada = () => Math.max(0, ...numeros()) + 1;
-  const sigRep = (n) => {
-    const reps = paradas.filter((p) => p.field_1 === n && p.Repeticion).map((p) => extras.get(p)?.numRep || 1);
+  const encDe = (p) => extras.get(p)?.numEncime || 0;
+  // Mediciones base (sin corrección): la parada y sus encimes → [n, e].
+  const bases = () =>
+    [...new Map(paradas.filter((p) => !p.Repeticion).map((p) => [`${p.field_1}|${encDe(p)}`, [p.field_1 || 0, encDe(p)]])).values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const sigEnc = (n) => Math.max(0, ...paradas.filter((p) => p.field_1 === n).map(encDe)) + 1;
+  const sigRep = (n, e = 0) => {
+    const reps = paradas.filter((p) => p.field_1 === n && encDe(p) === e && p.Repeticion).map((p) => extras.get(p)?.numRep || 1);
     return reps.length ? Math.max(...reps) + 1 : 1;
   };
+  const txt = (n, e) => `${diaN}.${n}${e ? `.${e}` : ""}`;
+  // tipo: "nueva" · "enc:n" (encime de la parada n) · "cor:n:e" (corrección de n[.e])
   function etiquetaActual() {
-    if (tipo.value === "nueva") return { parada: siguienteParada(), repeticion: false, numRep: null, texto: `Parada ${diaN}.${siguienteParada()}` };
-    const n = Number(tipo.value);
-    const r = sigRep(n);
-    return { parada: n, repeticion: true, numRep: r, texto: `Parada ${diaN}.${n}-C${r} · corrección de la ${diaN}.${n}` };
+    if (tipo.value === "nueva") return { parada: siguienteParada(), repeticion: false, numRep: null, numEncime: null, texto: `Parada ${diaN}.${siguienteParada()}` };
+    const [k, a, c] = tipo.value.split(":");
+    const n = Number(a);
+    if (k === "enc") {
+      const e = sigEnc(n);
+      return { parada: n, repeticion: false, numRep: null, numEncime: e, texto: `Parada ${txt(n, e)} · encime de la ${txt(n, 0)}` };
+    }
+    const e = Number(c) || 0;
+    const r = sigRep(n, e);
+    return { parada: n, repeticion: true, numRep: r, numEncime: e || null, texto: `Parada ${txt(n, e)}-C${r} · corrección de la ${txt(n, e)}` };
   }
   const pintarTipo = () => (nParada.textContent = etiquetaActual().texto);
   tipo.addEventListener("change", pintarTipo);
@@ -528,10 +541,15 @@ async function pantallaLote(vista, id, prodDe) {
     solPend = new Map(sols.filter((x) => x.Lista === "registros").map((x) => [x.ItemID, x]));
     paradas = [...srv, ...pend];
     for (const p of paradas) extras.set(p, p.pendiente ? Object.fromEntries(Object.entries(cols).map(([k, prop]) => [k, prop ? p[prop] ?? null : null])) : await st.extrasDe(p));
-    paradas.sort((a, b) => (a.field_1 || 0) - (b.field_1 || 0) || (a.Repeticion ? 1 : 0) - (b.Repeticion ? 1 : 0) || (extras.get(a)?.numRep || 0) - (extras.get(b)?.numRep || 0));
+    paradas.sort((a, b) => (a.field_1 || 0) - (b.field_1 || 0) || (extras.get(a)?.numEncime || 0) - (extras.get(b)?.numEncime || 0) || (a.Repeticion ? 1 : 0) - (b.Repeticion ? 1 : 0) || (extras.get(a)?.numRep || 0) - (extras.get(b)?.numRep || 0));
     // opciones del tipo de parada
     clear(tipo);
-    tipo.append(el("option", { value: "nueva" }, `Nueva: parada ${diaN}.${siguienteParada()}`), ...numeros().map((n) => el("option", { value: String(n) }, `Corrección de la parada ${diaN}.${n} (→ ${diaN}.${n}-C${sigRep(n)})`)));
+    tipo.append(
+      el("option", { value: "nueva" }, `Nueva: parada ${diaN}.${siguienteParada()}`),
+      // Encime: solo si la columna NumEncime existe en SharePoint.
+      ...(cols.numEncime ? numeros().map((n) => el("option", { value: `enc:${n}` }, `Encime de la parada ${txt(n, 0)} (→ ${txt(n, sigEnc(n))})`)) : []),
+      ...bases().map(([n, e]) => el("option", { value: `cor:${n}:${e}` }, `Corrección de la parada ${txt(n, e)} (→ ${txt(n, e)}-C${sigRep(n, e)})`))
+    );
     pintarTipo();
     pintarTabla();
     pintarMicro();
@@ -848,6 +866,7 @@ async function pantallaLote(vista, id, prodDe) {
         incidente: liberacion.value === "Liberado" ? "" : incidente.value.trim(),
         correcciones: liberacion.value === "Liberado" ? "" : correcciones.value.trim(),
         numRep: et.numRep,
+        numEncime: et.numEncime,
       },
     });
     btn.disabled = false;
