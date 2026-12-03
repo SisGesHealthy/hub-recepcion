@@ -6,7 +6,7 @@
 import { CONFIG } from "./config.js";
 import { el, clear } from "./dom.js";
 import * as st from "./store.js";
-import { toast, hoja, campoNum, vacio, confirmar } from "./ui.js";
+import { toast, hoja, campoNum, vacio, confirmar, faltaDato } from "./ui.js";
 
 let timer = null;
 
@@ -320,7 +320,7 @@ function cargarResultado(l, alTerminar) {
     el("div", { class: "campos-3" }, [aer.wrap, moh.wrap, col.wrap, eco.wrap, el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Salmonella"), sal])]),
     el("button", { class: "btn btn-verde btn-xl", onclick: async () => {
       const v = { aerobios: aer.val(), mohos: moh.val(), coliformes: col.val(), ecoli: eco.val(), salmonella: sal.value.trim() };
-      if (Object.values(v).every((x) => x === null || x === "")) return toast("Ingresa al menos un resultado", "err");
+      if (faltaDato({ Aerobios: aer, "Mohos y levaduras": moh, Coliformes: col, "E. coli": eco })) return; // Salmonella es opcional
       await st.cargarMicroMP(l, v); h.cerrar(); toast("Resultado de microbiología guardado"); alTerminar();
     } }, "Guardar resultado"),
   ]);

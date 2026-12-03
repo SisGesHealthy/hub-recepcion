@@ -9,7 +9,7 @@ import { CONFIG } from "./config.js";
 import { el, clear } from "./dom.js";
 import * as st from "./store.js";
 import { kv } from "./db.js";
-import { toast, campoNum, vacio, confirmar, hoja } from "./ui.js";
+import { toast, campoNum, vacio, confirmar, hoja, faltaDato } from "./ui.js";
 import { btnSolicitudes } from "./solicitudes.js";
 
 export async function render(vista, resto) {
@@ -36,6 +36,8 @@ function formMicro(actual = {}) {
   return {
     nodo: el("div", { class: "campos-3" }, [aer.wrap, moh.wrap, col.wrap, eco.wrap, el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Salmonella"), sal])]),
     valores: () => ({ aerobios: aer.val(), mohos: moh.val(), coliformes: col.val(), ecoli: eco.val(), salmonella: sal.value.trim() }),
+    // Todos obligatorios menos Salmonella.
+    falta: () => faltaDato({ Aerobios: aer, "Mohos y levaduras": moh, Coliformes: col, "E. coli": eco }),
   };
 }
 
@@ -145,6 +147,7 @@ async function cargarMicroGrupo(g, nombre) {
     btn,
   ]);
   btn.addEventListener("click", async () => {
+    if (f.falta()) return;
     btn.disabled = true;
     const n = await st.guardarMicroLote(regs, f.valores());
     if (!n) {
@@ -833,6 +836,7 @@ async function pantallaLote(vista, id, prodDe) {
     const pendiente = actual.aerobios == null && actual.mohos == null;
     const btnM = el("button", { class: "btn btn-sec", type: "button" }, `Guardar en las ${regs.length} paradas`);
     btnM.addEventListener("click", async () => {
+      if (f.falta()) return;
       const n = await st.guardarMicroLote(regs, f.valores());
       if (!n) return toast("Ingresa al menos un resultado", "err");
       toast(`Microbiología guardada en ${n} paradas`);

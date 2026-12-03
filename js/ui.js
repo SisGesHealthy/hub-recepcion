@@ -164,6 +164,17 @@ export function aNumero(txt) {
   return Number(s);
 }
 
+// Campos obligatorios de campoNum: { etiqueta: campo }. Resalta los vacíos, va
+// al primero y pide el dato. Devuelve true si falta alguno (0 es válido).
+export function faltaDato(campos) {
+  const vacios = Object.entries(campos).filter(([, c]) => c.val() === null);
+  for (const c of Object.values(campos)) c.wrap.classList.toggle("campo-vacio", c.val() === null);
+  if (!vacios.length) return false;
+  toast(`Falta: ${vacios.map(([k]) => k).join(", ")}`, "err");
+  vacios[0][1].input.focus();
+  return true;
+}
+
 // Campo numérico grande, teclado decimal en tablet.
 export function campoNum(label, { valor = "", sufijo = "", paso = "any", id, oninput, autofocus } = {}) {
   const input = el("input", {
