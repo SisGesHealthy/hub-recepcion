@@ -53,6 +53,7 @@ async function pantallaMicroPendiente(vista, cat) {
     const p = cat.find((c) => (c.Ordenamiento || "").trim() === (cod || "").trim());
     return p ? `${p.Title} · ${p.field_1 || ""}` : cod || "Producto sin código";
   };
+  const filtros = el("div", { class: "filtros-reporte" });
   const lista = el("div", { class: "ordenes" }, el("div", { class: "cargando" }, "Buscando producción sin microbiología…"));
   vista.append(
     el("div", { class: "cab" }, [
@@ -62,6 +63,7 @@ async function pantallaMicroPendiente(vista, cat) {
         el("p", { class: "sub" }, "Por producto y fecha de fabricación (últimas 3 semanas). El resultado se aplica a todos los lotes de ese día."),
       ]),
     ]),
+    filtros,
     lista
   );
   let rows = [];
@@ -72,17 +74,59 @@ async function pantallaMicroPendiente(vista, cat) {
   }
   clear(lista);
   if (!rows.length) return vacio(lista, "No hay producción pendiente de microbiología. ✓");
-  for (const g of rows)
-    lista.appendChild(
-      el("div", { class: "orden lote" }, [
-        el("div", { class: "orden-info" }, [
-          el("strong", { class: "orden-prov" }, nombreProd(g.codProducto)),
-          el("span", { class: "orden-fecha" }, `Fabricación ${st.fmtDia(g.fecha)} · ${g.lotes.length === 1 ? "lote" : `${g.lotes.length} lotes`}: ${g.lotes.map((l) => l.lote).join(", ")}`),
-          el("span", { class: "orden-fecha" }, `${g.paradas - g.conMicro} de ${g.paradas} paradas sin resultado`),
-        ]),
-        el("div", { class: "orden-accion" }, el("button", { class: "btn btn-verde", disabled: g.codProducto ? null : "", onclick: () => cargarMicroGrupo(g, nombreProd(g.codProducto)) }, "Cargar resultado")),
-      ])
-    );
+
+  // Filtros por lote, fecha y producto. Se recuerdan en la pestaña porque al
+  // guardar un resultado la pantalla se recarga.
+  const K = "hub-recepcion:filtrosMicro";
+  let previo = {};
+  try {
+    previo = JSON.parse(sessionStorage.getItem(K)) || {};
+  } catch {}
+  const opciones = (todos, pares) => el("select", {}, [el("option", { value: "" }, todos), ...pares.map(([v, t]) => el("option", { value: v }, t))]);
+  const unicos = (xs) => [...new Set(xs)];
+  const lote = el("input", { type: "search", class: "dias", placeholder: "Ej. L3312615", list: "dl-micro-lotes", autocomplete: "off", value: previo.lote || "" });
+  const fecha = opciones("Todas las fechas", unicos(rows.map((g) => g.fecha)).sort().reverse().map((f) => [f, st.fmtDia(f)]));
+  const producto = opciones("Todos los productos", unicos(rows.map((g) => g.codProducto || "—")).map((c) => [c, nombreProd(c === "—" ? "" : c)]).sort((a, b) => a[1].localeCompare(b[1], "es")));
+  fecha.value = previo.fecha || "";
+  producto.value = previo.producto || "";
+  // Un valor recordado que ya no tiene pendientes deja el select sin selección.
+  for (const s of [fecha, producto]) if (s.selectedIndex < 0) s.value = "";
+  const cuenta = el("span", { class: "grilla-info" });
+  const campo = (l, x) => el("label", { class: "campo" }, [el("span", { class: "campo-label" }, l), x]);
+  filtros.append(
+    campo("Lote", lote),
+    el("datalist", { id: "dl-micro-lotes" }, unicos(rows.flatMap((g) => g.lotes.map((l) => l.lote))).sort().map((l) => el("option", { value: l }))),
+    campo("Fecha de fabricación", fecha),
+    campo("Producto", producto),
+    el("button", { class: "btn btn-sec", onclick: () => ((lote.value = fecha.value = producto.value = ""), pintar()) }, "Quitar filtros"),
+    cuenta
+  );
+
+  function pintar() {
+    try {
+      sessionStorage.setItem(K, JSON.stringify({ lote: lote.value, fecha: fecha.value, producto: producto.value }));
+    } catch {}
+    const q = st.norm(lote.value);
+    const vis = rows.filter((g) => (!q || g.lotes.some((l) => st.norm(l.lote).includes(q))) && (!fecha.value || g.fecha === fecha.value) && (!producto.value || (g.codProducto || "—") === producto.value));
+    cuenta.textContent = `${vis.length} de ${rows.length} pendientes`;
+    clear(lista);
+    if (!vis.length) return vacio(lista, "Nada pendiente con esos filtros.");
+    for (const g of vis)
+      lista.appendChild(
+        el("div", { class: "orden lote" }, [
+          el("div", { class: "orden-info" }, [
+            el("strong", { class: "orden-prov" }, nombreProd(g.codProducto)),
+            el("span", { class: "orden-fecha" }, `Fabricación ${st.fmtDia(g.fecha)} · ${g.lotes.length === 1 ? "lote" : `${g.lotes.length} lotes`}: ${g.lotes.map((l) => l.lote).join(", ")}`),
+            el("span", { class: "orden-fecha" }, `${g.paradas - g.conMicro} de ${g.paradas} paradas sin resultado`),
+          ]),
+          el("div", { class: "orden-accion" }, el("button", { class: "btn btn-verde", disabled: g.codProducto ? null : "", onclick: () => cargarMicroGrupo(g, nombreProd(g.codProducto)) }, "Cargar resultado")),
+        ])
+      );
+  }
+  lote.addEventListener("input", pintar);
+  fecha.addEventListener("change", pintar);
+  producto.addEventListener("change", pintar);
+  pintar();
 }
 
 async function cargarMicroGrupo(g, nombre) {
