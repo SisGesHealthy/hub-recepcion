@@ -2103,17 +2103,27 @@ export async function lotesMicroPendiente(dias = 21) {
   const cols = await columnasRegistros();
   if (!cols.aerobios) return [];
   const desde = new Date(diaASP(sumarDias(hoyISO(), -dias)));
-  const [regs, lotes] = await Promise.all([
+  const [regs, lotes, ofData, prop] = await Promise.all([
     api.items("registros", { where: [["Fecha_produccion", "ge", desde]], top: 5000 }),
     api.items("lotes", { where: [["Fechadeproducci_x00f3_n", "ge", desde]], top: 2000 }),
+    cargarOF().catch(() => ({ ofs: [] })),
+    campoOF().catch(() => ""),
   ]);
+  // Producto que no está en el catálogo de liberación: sus paradas no tienen
+  // código, así que el nombre sale de la orden de Odoo del lote.
+  const nombreOF = (titulo, fecha) => {
+    const l = lotes.find((x) => x.Title === titulo && !x.Producto_x002d_CODId && diaISO(x.Fechadeproducci_x00f3_n) === fecha);
+    const o = l && prop ? (ofData.ofs || []).find((x) => x.of === l[prop]) : null;
+    return o ? `${o.codigo} · ${o.producto}` : null;
+  };
   // Un grupo = producto + fecha de fabricación (puede abarcar varios lotes).
   const grupos = {};
   for (const r of regs) {
     const fecha = diaISO(r.Fecha_produccion);
     const k = `${r.COD_Producto || r.Title}|${fecha}`;
-    const g = (grupos[k] ||= { codProducto: r.COD_Producto || null, fecha, lotes: [], paradas: 0, conMicro: 0 });
+    const g = (grupos[k] ||= { codProducto: r.COD_Producto || null, nombre: r.COD_Producto ? null : nombreOF(r.Title, fecha), fecha, lotes: [], regs: [], paradas: 0, conMicro: 0 });
     g.paradas++;
+    g.regs.push(r);
     if (!g.lotes.some((l) => l.lote === r.Title)) g.lotes.push({ lote: r.Title, id: lotes.find((l) => l.Title === r.Title && diaISO(l.Fechadeproducci_x00f3_n) === fecha)?.ID || null });
     if (r[cols.aerobios] !== null && r[cols.aerobios] !== undefined) g.conMicro++;
   }

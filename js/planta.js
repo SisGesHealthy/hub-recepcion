@@ -55,6 +55,7 @@ async function pantallaMicroPendiente(vista, cat) {
     const p = cat.find((c) => (c.Ordenamiento || "").trim() === (cod || "").trim());
     return p ? `${p.Title} · ${p.field_1 || ""}` : cod || "Producto sin código";
   };
+  const nombreDe = (g) => (g.codProducto ? nombreProd(g.codProducto) : g.nombre || "Producto sin código");
   const filtros = el("div", { class: "filtros-reporte" });
   const lista = el("div", { class: "ordenes" }, el("div", { class: "cargando" }, "Buscando producción sin microbiología…"));
   vista.append(
@@ -88,7 +89,7 @@ async function pantallaMicroPendiente(vista, cat) {
   const unicos = (xs) => [...new Set(xs)];
   const lote = el("input", { type: "search", class: "dias", placeholder: "Ej. L3312615", list: "dl-micro-lotes", autocomplete: "off", value: previo.lote || "" });
   const fecha = opciones("Todas las fechas", unicos(rows.map((g) => g.fecha)).sort().reverse().map((f) => [f, st.fmtDia(f)]));
-  const producto = opciones("Todos los productos", unicos(rows.map((g) => g.codProducto || "—")).map((c) => [c, nombreProd(c === "—" ? "" : c)]).sort((a, b) => a[1].localeCompare(b[1], "es")));
+  const producto = opciones("Todos los productos", unicos(rows.map(nombreDe)).sort((a, b) => a.localeCompare(b, "es")).map((n) => [n, n]));
   fecha.value = previo.fecha || "";
   producto.value = previo.producto || "";
   // Un valor recordado que ya no tiene pendientes deja el select sin selección.
@@ -109,7 +110,7 @@ async function pantallaMicroPendiente(vista, cat) {
       sessionStorage.setItem(K, JSON.stringify({ lote: lote.value, fecha: fecha.value, producto: producto.value }));
     } catch {}
     const q = st.norm(lote.value);
-    const vis = rows.filter((g) => (!q || g.lotes.some((l) => st.norm(l.lote).includes(q))) && (!fecha.value || g.fecha === fecha.value) && (!producto.value || (g.codProducto || "—") === producto.value));
+    const vis = rows.filter((g) => (!q || g.lotes.some((l) => st.norm(l.lote).includes(q))) && (!fecha.value || g.fecha === fecha.value) && (!producto.value || nombreDe(g) === producto.value));
     cuenta.textContent = `${vis.length} de ${rows.length} pendientes`;
     clear(lista);
     if (!vis.length) return vacio(lista, "Nada pendiente con esos filtros.");
@@ -117,11 +118,11 @@ async function pantallaMicroPendiente(vista, cat) {
       lista.appendChild(
         el("div", { class: "orden lote" }, [
           el("div", { class: "orden-info" }, [
-            el("strong", { class: "orden-prov" }, nombreProd(g.codProducto)),
+            el("strong", { class: "orden-prov" }, nombreDe(g)),
             el("span", { class: "orden-fecha" }, `Fabricación ${st.fmtDia(g.fecha)} · ${g.lotes.length === 1 ? "lote" : `${g.lotes.length} lotes`}: ${g.lotes.map((l) => l.lote).join(", ")}`),
             el("span", { class: "orden-fecha" }, `${g.paradas - g.conMicro} de ${g.paradas} paradas sin resultado`),
           ]),
-          el("div", { class: "orden-accion" }, el("button", { class: "btn btn-verde", disabled: g.codProducto ? null : "", onclick: () => cargarMicroGrupo(g, nombreProd(g.codProducto)) }, "Cargar resultado")),
+          el("div", { class: "orden-accion" }, el("button", { class: "btn btn-verde", onclick: () => cargarMicroGrupo(g, nombreDe(g)) }, "Cargar resultado")),
         ])
       );
   }
@@ -134,7 +135,8 @@ async function pantallaMicroPendiente(vista, cat) {
 async function cargarMicroGrupo(g, nombre) {
   let regs = [];
   try {
-    regs = await st.registrosMicroGrupo(g.codProducto, g.fecha);
+    // Sin código de producto: las paradas de ese lote y fecha, ya leídas.
+    regs = g.codProducto ? await st.registrosMicroGrupo(g.codProducto, g.fecha) : g.regs;
   } catch (e) {
     return toast("No se pudo leer SharePoint: " + e.message, "err");
   }
