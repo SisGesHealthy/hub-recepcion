@@ -381,7 +381,7 @@ async function pantallaRegistro(vista) {
   async function cargar() {
     if (desde.value > hasta.value) return toast("La fecha 'desde' es posterior a 'hasta'", "err");
     cont.replaceChildren(el("div", { class: "cargando" }, "Armando el registro…"));
-    try { filas = await st.registroRecepcionMP(desde.value, hasta.value); } catch (e) { filas = []; return vacio(cont, "No se pudo leer SharePoint: " + e.message); }
+    try { filas = await st.registroRecepcionMP(desde.value, hasta.value); } catch (e) { filas = []; return vacio(cont, await st.explicarError(e, "r04")); }
     estado.textContent = `${filas.length} liberacion${filas.length === 1 ? "" : "es"} · del ${st.fmtDia(desde.value)} al ${st.fmtDia(hasta.value)}${filas.length ? ` · R ${filas[0].R} a ${filas[filas.length - 1].R}` : ""}`;
     if (!filas.length) return vacio(cont, "Sin liberaciones en ese período.");
     const cols = Object.keys(filas[0]);

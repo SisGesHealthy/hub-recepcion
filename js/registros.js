@@ -304,7 +304,7 @@ export async function render(vista, resto = []) {
     } catch (e) {
       cols = [];
       rows = [];
-      return vacio(cont, "No se pudo leer SharePoint: " + e.message);
+      return vacio(cont, await st.explicarError(e, id));
     }
     filtros = {};
     pintar();

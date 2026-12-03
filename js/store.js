@@ -1952,6 +1952,23 @@ export const REQUISITOS = {
   r05: { registros: "leer", lotes: "leer", catalogo: "leer" },
 };
 
+const NOMBRE_SP = { ordenes: "RECEPCIONES", liberaciones: "Liberaciones", pallets: "PalletsRecepcion", recepciones: "Recepciones1", lotes: "Lotes", registros: "Registros", catalogo: "CatalogoParametrosLiberacion" };
+
+// Mensaje de un error de lectura. Si es 403, prueba una por una las listas del
+// módulo con la sesión de la propia persona y dice cuáles no puede leer.
+export async function explicarError(e, modulo) {
+  if (e.status !== 403) return "No se pudo leer SharePoint: " + e.message;
+  const sin = [];
+  for (const l of Object.keys(REQUISITOS[modulo] || {})) {
+    try {
+      await api.items(l, { top: 1, select: ["ID"] });
+    } catch (x) {
+      if (x.status === 403) sin.push(NOMBRE_SP[l] || l);
+    }
+  }
+  return `La cuenta ${usuario?.correo || ""} no tiene permiso de lectura en SharePoint${sin.length ? `: ${sin.join(", ")}` : ""}. Pide a Sistemas que le dé «Leer» en ${sin.length === 1 ? "esa lista" : "esas listas"}.`;
+}
+
 // Para cada cuenta: lo que necesita según sus módulos y lo que tiene en SharePoint.
 export async function revisarPermisos(cuentas) {
   const out = [];
@@ -1965,6 +1982,9 @@ export async function revisarPermisos(cuentas) {
         const p = await api.permisosDe(l, correo);
         listas[l] = { necesita: n, ...p, ok: n === "editar" ? p.editar : p.leer };
       } catch (e) {
+        // 403 = la APP no está autorizada a consultar permisos ajenos (su permiso
+        // es AllSites.Write). No dice nada de la cuenta revisada.
+        if (e.status === 403) throw new Error("SharePoint no deja consultar desde la app los permisos de otras cuentas");
         listas[l] = { necesita: n, error: e.status === 404 ? "cuenta no encontrada en el sitio" : e.message };
       }
     }

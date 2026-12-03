@@ -256,6 +256,7 @@ function pintarAvisoVerComo(u) {
   );
   const pintar = (p) => {
     clear(faltasBox);
+    if (p.noRevisado) return faltasBox.append("No se pudieron comprobar sus permisos de SharePoint desde aquí: esta vista NO confirma que la cuenta pueda leer los datos.");
     if (!p.faltas) return faltasBox.append("Revisando sus permisos en SharePoint…");
     faltasBox.append(
       p.faltas.length
@@ -264,7 +265,7 @@ function pintarAvisoVerComo(u) {
     );
     faltasBox.classList.toggle("mal", !!p.faltas.length);
   };
-  if (permisosVerComo?.correo === u.verComo && permisosVerComo.faltas) return pintar(permisosVerComo);
+  if (permisosVerComo?.correo === u.verComo && (permisosVerComo.faltas || permisosVerComo.noRevisado)) return pintar(permisosVerComo);
   permisosVerComo = { correo: u.verComo, faltas: null };
   pintar(permisosVerComo);
   const NOMBRE = { documentos: "Documentos compartidos", ordenes: "RECEPCIONES", liberaciones: "Liberaciones", pallets: "PalletsRecepcion", recepciones: "Recepciones1", lotes: "Lotes", registros: "Registros", catalogo: "CatalogoParametrosLiberacion", solicitudes: "SolicitudesModificacion", controlPesos: "ControlPesos", parametrosPeso: "ParametrosPeso", temperaturas: "TemperaturasContenedores" };
@@ -276,7 +277,8 @@ function pintarAvisoVerComo(u) {
       if (document.getElementById("aviso-vercomo")) pintar(permisosVerComo);
     })
     .catch((e) => {
-      permisosVerComo = { correo: u.verComo, faltas: [`no se pudo revisar (${e.message})`] };
+      console.warn("Permisos de", u.verComo, e);
+      permisosVerComo = { correo: u.verComo, faltas: null, noRevisado: true };
       pintar(permisosVerComo);
     });
 }
