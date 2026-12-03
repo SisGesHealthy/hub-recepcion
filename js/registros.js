@@ -304,7 +304,7 @@ export async function render(vista, resto = []) {
     } catch (e) {
       cols = [];
       rows = [];
-      return vacio(cont, await st.explicarError(e, id));
+      return vacio(cont, st.explicarError(e));
     }
     filtros = {};
     pintar();

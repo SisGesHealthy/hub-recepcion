@@ -179,7 +179,7 @@ export function sincronizar() {
         // Se detiene ESE grupo para no subir algo fuera de orden (ej. un pallet
         // antes que su recepción). Reintenta en el próximo ciclo.
         console.warn("Sync detenido:", g, op, e);
-        trabados.set(g, { seq: op.seq, lista: op.lista, error: `${e.message || String(e)}\n[${detalleOp(op)}]` });
+        trabados.set(g, { seq: op.seq, lista: op.lista, error: e.status === 403 ? "tu cuenta no tiene permiso para guardar. Avisa a Sistemas." : `${e.message || String(e)}\n[${detalleOp(op)}]` });
       }
     }
     const fallas = [...trabados.entries()].map(([grupo, x]) => ({ grupo, ...x }));
@@ -1952,22 +1952,9 @@ export const REQUISITOS = {
   r05: { registros: "leer", lotes: "leer", catalogo: "leer" },
 };
 
-const NOMBRE_SP = { ordenes: "RECEPCIONES", liberaciones: "Liberaciones", pallets: "PalletsRecepcion", recepciones: "Recepciones1", lotes: "Lotes", registros: "Registros", catalogo: "CatalogoParametrosLiberacion" };
-
-// Mensaje de un error de lectura. Si es 403, prueba una por una las listas del
-// módulo con la sesión de la propia persona y dice cuáles no puede leer.
-export async function explicarError(e, modulo) {
-  if (e.status !== 403) return "No se pudo leer SharePoint: " + e.message;
-  const sin = [];
-  for (const l of Object.keys(REQUISITOS[modulo] || {})) {
-    try {
-      await api.items(l, { top: 1, select: ["ID"] });
-    } catch (x) {
-      if (x.status === 403) sin.push(NOMBRE_SP[l] || l);
-    }
-  }
-  return `La cuenta ${usuario?.correo || ""} no tiene permiso de lectura en SharePoint${sin.length ? `: ${sin.join(", ")}` : ""}. Pide a Sistemas que le dé «Leer» en ${sin.length === 1 ? "esa lista" : "esas listas"}.`;
-}
+// Mensaje de un error de lectura para quien usa la app. Sin permiso (403) no se
+// nombran las listas de SharePoint: eso lo ve solo Sistemas.
+export const explicarError = (e) => (e.status === 403 ? "Tu cuenta no tiene acceso a esta información. Avisa a Sistemas." : "No se pudo leer SharePoint: " + e.message);
 
 // Para cada cuenta: lo que necesita según sus módulos y lo que tiene en SharePoint.
 export async function revisarPermisos(cuentas) {
