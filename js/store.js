@@ -322,15 +322,35 @@ export async function siguienteIdn(dia, excluirId = null) {
   const ns = (await ordenesDelDia(dia))
     .filter((o) => o.ID !== excluirId && String(o.OData__x0049_D2 || "").endsWith(suf))
     .map((o) => Number(String(o.OData__x0049_D2).slice(0, -4)) || 0);
-  return `${Math.max(0, ...ns) + 1}${suf}`;
+  // El n.º se repite cada año (1 + 10/12 = 11012 también en 2025) y ID_N es
+  // único en SharePoint: se salta al siguiente libre.
+  let n = Math.max(0, ...ns) + 1;
+  for (let i = 0; i < 30; i++, n++) {
+    const cand = `${n}${suf}`;
+    let usado = [];
+    try {
+      usado = await api.items("ordenes", { where: [["OData__x0049_D2", "eq", Number(cand)]], top: 2 });
+    } catch {}
+    if (!usado.some((o) => o.ID !== excluirId)) return cand;
+  }
+  return `${n}${suf}`;
+}
+async function siguienteIdnDesde(dia, cand) {
+  const suf = cand.slice(-4);
+  for (let n = Number(cand.slice(0, -4)), i = 0; i < 30; i++, n++) {
+    const c = `${n}${suf}`;
+    const usado = await api.items("ordenes", { where: [["OData__x0049_D2", "eq", Number(c)]], top: 1 }).catch(() => []);
+    if (!usado.length) return c;
+  }
+  return cand;
 }
 const fechaHora = (dia, hora) => new Date(`${dia}T${hora}:00-05:00`).toISOString();
 
 // Se guarda en línea (no en la cola): el n.º de orden debe ser único y lo ven
 // Calidad y Bodega al instante. Si dos se crean a la vez, la segunda se renumera.
 export async function crearOrdenCompras({ proveedor, fruta, cantidad, unidad, fecha, hora, obs }) {
-  const idn = await siguienteIdn(fecha);
-  const item = await api.add("ordenes", {
+  let idn = await siguienteIdn(fecha);
+  const crear = (n) => api.add("ordenes", {
     Proveedor: proveedor,
     Fruta: fruta,
     CantidadProgramada: cantidad,
@@ -339,8 +359,19 @@ export async function crearOrdenCompras({ proveedor, fruta, cantidad, unidad, fe
     ObservacionesCompras: obs || null,
     Estado: "Programada",
     Estado_calidad: "Pendiente",
-    OData__x0049_D2: Number(idn),
+    OData__x0049_D2: Number(n),
   });
+  let item = null;
+  for (let i = 0; !item; i++) {
+    try {
+      item = await crear(idn);
+    } catch (e) {
+      // Otro lo tomó en el mismo instante (o existe de otro año): siguiente.
+      if (i >= 5 || !/Duplicate|duplicad/i.test(String(e?.message || e))) throw e;
+      idn = String(Number(idn.slice(0, -4)) + 1) + idn.slice(-4);
+      idn = await siguienteIdnDesde(fecha, idn);
+    }
+  }
   const choque = (await ordenesDelDia(fecha)).filter((o) => String(o.OData__x0049_D2) === idn && o.ID !== item.ID && o.ID < item.ID);
   if (choque.length) {
     const otro = await siguienteIdn(fecha, item.ID);
