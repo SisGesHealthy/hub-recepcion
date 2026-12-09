@@ -1608,6 +1608,22 @@ async function conHistorico(fechas, titulo, codigo) {
   return [...app, ...hist.filter((d) => d < primera)];
 }
 
+// Para confirmar un lote: otras fechas de producción del mismo código y
+// producto (app + Excel histórico) y qué día sería esta.
+export async function historiaDeLote(codigo, catId, fechaProd, excluirId = null) {
+  const out = { app: [], excel: [], dia: 1 };
+  if (!codigo || !fechaProd) return out;
+  try {
+    const rows = await api.items("lotes", { where: [["Title", "eq", codigo]], top: 200, select: ["ID", "Title", "Producto_x002d_CODId", "Fechadeproducci_x00f3_n"] });
+    out.app = [...new Set(rows.filter((l) => l.ID !== excluirId && (l.Producto_x002d_CODId || null) === (catId || null)).map((l) => diaISO(l.Fechadeproducci_x00f3_n)).filter((d) => d && d !== fechaProd))].sort();
+  } catch {}
+  const prod = catId ? (await catalogo().catch(() => [])).find((c) => c.ID === catId) : null;
+  const todas = await conHistorico([...out.app, fechaProd], codigo, prod?.Title);
+  out.excel = [...new Set(todas.filter((d) => d !== fechaProd && !out.app.includes(d)))].sort();
+  out.dia = diaEnFechas(todas, fechaProd);
+  return out;
+}
+
 export async function diaDeLote(lote) {
   try {
     const rows = await api.items("lotes", { where: [["Title", "eq", lote.Title]], top: 200 });

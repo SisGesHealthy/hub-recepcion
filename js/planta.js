@@ -344,6 +344,27 @@ async function formLote({ of, prod, dia, dividir = false, lotes = [], lote = nul
   };
   fprod.addEventListener("input", pintarNotaProd);
   pintarNotaProd();
+  // Otras producciones del mismo lote y producto (app + Excel histórico):
+  // se muestran para que Calidad ratifique en qué día del lote va esta.
+  const notaHist = el("div", { class: "nota" });
+  let hist = { app: [], excel: [], dia: 1 };
+  const fechasTxt = (h) => [...h.app.map((d) => st.fmtDia(d)), ...h.excel.map((d) => `${st.fmtDia(d)} (Excel)`)];
+  let tHist = null;
+  const pintarHist = () => {
+    clearTimeout(tHist);
+    tHist = setTimeout(async () => {
+      const c = codigo.value.trim().toUpperCase().replace(/\s+/g, " ");
+      hist = await st.historiaDeLote(c, editando ? lote.Producto_x002d_CODId : prod?.ID, fprod.value, editando ? lote.ID : null);
+      clear(notaHist);
+      notaHist.classList.toggle("nota-aviso", hist.dia > 1);
+      if (hist.dia > 1)
+        notaHist.append(
+          el("b", {}, `Histórico: el lote ${c} ya tuvo producción el ${fechasTxt(hist).join(", ")}. `),
+          `Esta producción será el día ${hist.dia} → paradas ${hist.dia}.1, ${hist.dia}.2… Si no es el mismo lote, corrige el código.`
+        );
+    }, 300);
+  };
+  fprod.addEventListener("input", pintarHist);
   const vida = el("div", { class: "nota" });
   const ref = previo?.field_2 && previo?.field_3 ? Math.round((new Date(previo.field_3) - new Date(previo.field_2)) / 86400000) : null;
   const meses = (dias) => (dias / 30.44).toFixed(1).replace(".0", "");
@@ -366,8 +387,10 @@ async function formLote({ of, prod, dia, dividir = false, lotes = [], lote = nul
     }
     pintarVida();
   });
-  codigo.addEventListener("input", () => (codigo.dataset.tocado = "1"));
+  codigo.addEventListener("input", () => ((codigo.dataset.tocado = "1"), pintarHist()));
+  elab.addEventListener("input", pintarHist);
   pintarVida();
+  pintarHist();
 
   const btn = el("button", { class: "btn btn-verde btn-xl" }, editando ? "Guardar cambios" : "Confirmar lote");
   const titulo = editando ? `Corregir lote ${lote.Title}` : dividir ? "Dividir en otro lote" : "Asignar lote";
@@ -380,6 +403,7 @@ async function formLote({ of, prod, dia, dividir = false, lotes = [], lote = nul
     ]),
     el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Fecha de producción (real)"), fprod]),
     notaProd,
+    notaHist,
     vida,
     btn,
   ]);
@@ -398,6 +422,8 @@ async function formLote({ of, prod, dia, dividir = false, lotes = [], lote = nul
     }
     btn.disabled = true;
     if (!fprod.value) return (btn.disabled = false), toast("Indica la fecha de producción real", "err");
+    const h2 = await st.historiaDeLote(c, editando ? lote.Producto_x002d_CODId : prod?.ID, fprod.value, editando ? lote.ID : null);
+    if (h2.dia > 1 && !(await confirmar("Lote con producción anterior", `El lote ${c} ya tuvo producción el ${fechasTxt(h2).join(", ")}. Esta producción del ${st.fmtDia(fprod.value)} será el día ${h2.dia} (paradas ${h2.dia}.1, ${h2.dia}.2…). ¿Lo ratificas?`, { si: `Sí, es el día ${h2.dia}`, no: "Revisar" }))) return (btn.disabled = false);
     if (editando && fprod.value !== prodInicial && !(await confirmar("Cambiar fecha de producción", `El lote ${lote.Title} y sus paradas pasan a la producción del ${st.fmtDia(fprod.value)}. Queda constancia del cambio.`, { si: "Cambiar fecha" }))) return (btn.disabled = false);
     try {
       if (editando) await st.editarLote(lote, { codigo: c, fechaElab: elab.value, fechaCad: cad.value, fechaProduccion: fprod.value });

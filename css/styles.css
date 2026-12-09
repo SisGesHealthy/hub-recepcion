@@ -344,6 +344,7 @@ body.modo-averias .vista { padding: 0; max-width: none; }
 .param-peso .td-prod { max-width: 280px; }
 .param-peso tr.sin-config td { background: var(--warn-bg); }
 .nota.pad { padding: 0 12px 12px; }
+.nota.nota-aviso { color: var(--txt, inherit); background: rgba(230, 160, 40, .14); border: 1px solid rgba(230, 160, 40, .5); border-radius: 10px; padding: 8px 10px; }
 @media (max-width: 760px) { .peso-grande { font-size: 38px; } .btn.paso { min-width: 54px; min-height: 54px; } }
 
 .aviso-fijo { position: sticky; top: 0; z-index: 60; margin: 0; border-radius: 0; }
