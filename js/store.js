@@ -1589,11 +1589,32 @@ function diaEnFechas(fechas, dia) {
   const i = [...new Set(fechas)].sort().indexOf(dia);
   return i < 0 ? 1 : i + 1;
 }
+
+// Histórico del Excel M.ASC.02R05 (hasta 25/11/2026, antes de la app):
+// fechas de producción por «lote|código de producto». Solo cuentan las
+// fechas ANTERIORES a la primera que tiene la app para ese lote y producto,
+// para no contar dos veces la transición.
+let HIST_LOTES = null;
+async function historialLotes() {
+  if (!HIST_LOTES) HIST_LOTES = (await archivoApoyo("historial_lotes.json"))?.porLote || {};
+  return HIST_LOTES;
+}
+const claveHist = (titulo, codigo) => `${String(titulo || "").toUpperCase().replace(/\s+/g, "")}|${String(codigo || "").trim().toUpperCase()}`;
+async function conHistorico(fechas, titulo, codigo) {
+  const app = fechas.filter(Boolean);
+  if (!codigo || !app.length) return app;
+  const hist = (await historialLotes().catch(() => ({})))[claveHist(titulo, codigo)] || [];
+  const primera = [...app].sort()[0];
+  return [...app, ...hist.filter((d) => d < primera)];
+}
+
 export async function diaDeLote(lote) {
   try {
     const rows = await api.items("lotes", { where: [["Title", "eq", lote.Title]], top: 200 });
     const mismos = rows.filter((l) => (l.Producto_x002d_CODId || null) === (lote.Producto_x002d_CODId || null));
-    return diaEnFechas(mismos.map((l) => diaISO(l.Fechadeproducci_x00f3_n)), diaISO(lote.Fechadeproducci_x00f3_n));
+    const prod = lote.Producto_x002d_CODId ? (await catalogo()).find((c) => c.ID === lote.Producto_x002d_CODId) : null;
+    const fechas = await conHistorico([...mismos, lote].map((l) => diaISO(l.Fechadeproducci_x00f3_n)), lote.Title, prod?.Title);
+    return diaEnFechas(fechas, diaISO(lote.Fechadeproducci_x00f3_n));
   } catch {
     return 1;
   }
@@ -1854,10 +1875,14 @@ export async function reporteLiberaciones(desde, hasta) {
   const lotesPorTitulo = new Map(
     await Promise.all(titulos.map(async (t) => [t, await api.items("lotes", { where: [["Title", "eq", t]], top: 200, select: ["ID", "Title", "Producto_x002d_CODId", "Fechadeproducci_x00f3_n"] }).catch(() => [])]))
   );
+  await historialLotes().catch(() => {});
   const diaDe = (r) => {
-    const cat = prodDe(r)?.ID || null;
-    const fechas = (lotesPorTitulo.get(r.Title) || []).filter((l) => (l.Producto_x002d_CODId || null) === cat).map((l) => diaISO(l.Fechadeproducci_x00f3_n));
-    return diaEnFechas(fechas, diaISO(r.Fecha_produccion));
+    const p = prodDe(r);
+    const cat = p?.ID || null;
+    const app = (lotesPorTitulo.get(r.Title) || []).filter((l) => (l.Producto_x002d_CODId || null) === cat).map((l) => diaISO(l.Fechadeproducci_x00f3_n)).filter(Boolean);
+    const hist = p?.Title && app.length ? (HIST_LOTES || {})[claveHist(r.Title, p.Title)] || [] : [];
+    const primera = [...app].sort()[0];
+    return diaEnFechas([...app, ...hist.filter((d) => d < primera)], diaISO(r.Fecha_produccion));
   };
 
   // Orden: fecha de producción, lote, parada, repetición.
