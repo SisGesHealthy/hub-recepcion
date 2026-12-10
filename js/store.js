@@ -1274,6 +1274,14 @@ async function archivoApoyo(nombre) {
   }
 }
 
+// Check Packing: paradas del Excel M.ASC.02R05 (liberaciones antes de la app),
+// por lote sin espacios. Vive en SharePoint (no en Pages): historial_paradas.json.
+let HIST_PARADAS = null;
+export async function historialParadas() {
+  if (!HIST_PARADAS) HIST_PARADAS = (await archivoApoyo("historial_paradas.json"))?.porLote || {};
+  return HIST_PARADAS;
+}
+
 // Lote de MP: L + día del año (3) + año (2) + "-" + número del proveedor para esa fruta.
 let SUFIJOS = null;
 async function sufijos() {

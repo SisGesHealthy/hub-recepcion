@@ -967,3 +967,9 @@ a.control-fila { color: inherit; text-decoration: none; }
   .cp-d-tabla { font-size: 11px; }
   .cp-d-tabla th { background: #eee !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* Check Packing: paradas liberadas en el Excel M.ASC.02R05 */
+.cp-chip-excel { background: #fff4d6; color: #7a5a00; border: 1px solid #e9cf7a; }
+.cp-origen { display: block; font-size: 0.72rem; color: #7a5a00; }
+.cp-origen.sin { color: #a14b00; font-weight: 600; }
+.cp-d-nota { font-size: 0.72rem; font-weight: normal; margin-top: 4px; }

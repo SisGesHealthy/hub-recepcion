@@ -238,6 +238,12 @@ export function despachosDemo() {
       lineas: [L("PULP005", "PULPA DE NARANJILLA 16 KG", 1760, "kg", 1, [["L3422603", 1760]])],
     },
     {
+      // Caso real del 10/12/2026: dos lotes liberados en el Excel R05 y dos en la app.
+      pedido: "S00306", id: 306, cliente: "CHIVERIA S.A.", entrega: "CHIVERIA S.A.", ref_cliente: "", fecha: f(17, 0), bodega: "PRODUCTO TERMINADO",
+      albaranes: ["PDT/OUT/00231"], estado: "Por despachar", despachado_el: "",
+      lineas: [L("FRUTP005", "FRESA PICADA 16 KG", 2880, "kg", 1, [["L3222612", 672], ["L3282612", 1712], ["L3342612", 352], ["L3382612", 144]])],
+    },
+    {
       pedido: "S00300", id: 300, cliente: "NATURANDINA AMERICA IMPORT SL", entrega: "NATURANDINA AMERICA IMPORT SL", ref_cliente: "PO: 26001409", fecha: f(11, 0, 1), bodega: "PRODUCTO TERMINADO",
       albaranes: [], estado: "Por despachar", despachado_el: "",
       lineas: [
@@ -275,6 +281,16 @@ export async function sembrarDespachoDemo() {
       }
     } catch {}
     await kv.set("demoEmpaquesBodega", true);
+  }
+  // Chiveria (S00306): los dos lotes que sí se liberaron en la app.
+  if (!(await kv.get("demoChiveria"))) {
+    const existentes = await api.items("catalogo");
+    const p = existentes.find((c) => c.Title === "FRUTP005") || (await api.add("catalogo", { Title: "FRUTP005", field_1: "FRESA PICADA 16 KG - CHIVERIA S.A.", field_2: "CHIVERIA S.A.", Ordenamiento: "CHIVERIA S.A.  - FRESA PICADA 16 KG - CHIVERIA S.A." }));
+    for (const [titulo, fp] of [["L3342612", "2026-11-30T12:00:00Z"], ["L3382612", "2026-12-04T12:00:00Z"]]) {
+      await api.add("lotes", { Title: titulo, field_2: fp, field_4: "Programado", Producto_x002d_CODId: p.ID, Fechadeproducci_x00f3_n: fp });
+      await api.add("registros", { Title: titulo, field_1: 1, field_2: 8.1, field_9: "Edwin Tulcán", Fecha_produccion: fp, COD_Producto: p.Ordenamiento, Liberacion: "Liberado", Color: "OK", PPRODesinfeccion: "Cumple", PPROFiltrado: "N/A", PCC1Pasteurizado: "N/A", PCC2Pernos: "Cumple" });
+    }
+    await kv.set("demoChiveria", true);
   }
   if (await kv.get("demoDespachoSembrado")) return;
   const cat = [

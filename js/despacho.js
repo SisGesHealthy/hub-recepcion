@@ -130,6 +130,7 @@ function filasLineas(c) {
         Bultos: a.bultos ?? null,
         TipoBulto: a.unidad || "",
         Kg: r3(kgDe(l, a.cantidad)),
+        Origen: a.origen || "Calidad - Planta",
       })
     )
   );
@@ -302,7 +303,7 @@ async function lotesCandidatos(linea, buscar = "") {
   const cat = await st.catalogo();
   const nombreCat = (id) => cat.find((c) => c.ID === id)?.field_1 || "";
   const porId = new Map();
-  const odoo = new Map((linea.lotes_odoo || []).map((x) => [x.lote.trim().toUpperCase(), x.cantidad]));
+  const odoo = new Map((linea.lotes_odoo || []).map((x) => [claveLote(x.lote), x.cantidad]));
   const agregar = (rows) => rows.forEach((l) => porId.set(l.ID, l));
   try {
     if (buscar) agregar(await api.items("lotes", { where: [["Title", "eq", buscar.trim().toUpperCase()]], top: 20 }));
@@ -318,12 +319,56 @@ async function lotesCandidatos(linea, buscar = "") {
     titulo: l.Title,
     producto: nombreCat(l.Producto_x002d_CODId),
     fechaProd: st.diaISO(l.Fechadeproducci_x00f3_n || l.field_2),
-    odoo: odoo.get(String(l.Title).trim().toUpperCase()) ?? null,
+    odoo: odoo.get(claveLote(l.Title)) ?? null,
   }));
+  // Lotes liberados en el Excel M.ASC.02R05 (antes de la app) que no están en
+  // Calidad - Planta: se eligen igual, marcados con su origen.
+  const enApp = new Set(lotes.map((x) => claveLote(x.titulo)));
+  const hist = await st.historialParadas().catch(() => ({}));
+  const claves = buscar ? [claveLote(buscar)] : [...odoo.keys(), ...Object.keys(hist).filter((k) => hist[k].some((e) => e.cod === String(linea.codigo).toUpperCase()))];
+  const excel = new Map();
+  for (const k of claves) {
+    if (enApp.has(k) || excel.has(k) || !hist[k]) continue;
+    const propias = hist[k].filter((e) => e.cod === String(linea.codigo).toUpperCase());
+    // Si el lote es de otro código (ej. caja de exportación liberada como pulpa) se muestran todas.
+    const es = (propias.length ? propias : hist[k]).slice().sort((a, b) => String(a.fp).localeCompare(String(b.fp)) || String(a.p).localeCompare(String(b.p), "es", { numeric: true }));
+    excel.set(k, { excel: true, titulo: es[0].lote, producto: es[es.length - 1].prod, fechaProd: es[es.length - 1].fp, odoo: odoo.get(k) ?? null, paradas: es });
+  }
+  // Del Excel se sugieren los de Odoo y los 15 más recientes del producto.
+  const delExcel = [...excel.values()].sort((a, b) => (b.odoo !== null) - (a.odoo !== null) || String(b.fechaProd).localeCompare(String(a.fechaProd)));
+  lotes.push(...delExcel.filter((x, n) => buscar || x.odoo !== null || n < 15));
   lotes.sort((a, b) => (b.odoo !== null) - (a.odoo !== null) || String(b.fechaProd).localeCompare(String(a.fechaProd)));
-  // Lotes de Odoo que no están en Calidad - Planta: se muestran, sin poder elegirse.
-  const sinCalidad = buscar ? [] : [...odoo.entries()].filter(([t]) => !lotes.some((x) => String(x.titulo).trim().toUpperCase() === t)).map(([t, c]) => ({ titulo: t, odoo: c }));
+  // Lotes de Odoo que no están ni en Calidad - Planta ni en el Excel: se muestran, sin poder elegirse.
+  const sinCalidad = buscar ? [] : [...odoo.entries()].filter(([t]) => !lotes.some((x) => claveLote(x.titulo) === t)).map(([t, c]) => ({ titulo: (linea.lotes_odoo || []).find((x) => claveLote(x.lote) === t)?.lote || t, odoo: c }));
   return { lotes, sinCalidad };
+}
+// Notas al pie del formato para paradas liberadas en el Excel R05.
+function notasOrigen(c) {
+  const as = Object.values(c.lineas || {}).flat();
+  const out = [];
+  if (as.some((a) => a.origen === ORIGEN_EXCEL)) out.push("* Parada liberada en el Excel M.ASC.02R05 (antes de la app).");
+  if (as.some((a) => a.origen === SIN_DICTAMEN)) out.push("** Parada del Excel M.ASC.02R05 sin dictamen de liberación escrito.");
+  return out;
+}
+const claveLote = (t) => String(t || "").toUpperCase().replace(/\s+/g, "");
+const ORIGEN_EXCEL = "Excel R05";
+const SIN_DICTAMEN = "Excel R05 · sin dictamen escrito";
+
+// Paradas de un lote del Excel: se despacha lo «Liberado» y lo que no tiene
+// dictamen escrito (decisión del usuario, 10/12/2026: opción A, queda marcado).
+function paradasExcel(x) {
+  return x.paradas.map((e) => ({
+    etiqueta: e.p,
+    liberacion: e.lib || SIN_DICTAMEN,
+    apta: !e.lib || e.lib === "Liberado",
+    sinDictamen: !e.lib,
+    excel: true,
+    brix: e.bx,
+    dia: e.fp,
+    correcciones: 0,
+    responsable: e.resp,
+    incidente: e.inc,
+  }));
 }
 
 // Paradas del lote agrupadas como en Calidad - Planta (día.parada[.encime]);
@@ -549,7 +594,7 @@ async function pantallaCheck(vista, pedido) {
             ...as.map((a, j) =>
               el("tr", {}, [
                 el("td", {}, [el("b", {}, a.lote), a.producto && st.norm(a.producto) !== st.norm(l.producto) ? el("small", { class: "cp-prod-cal" }, a.producto) : null]),
-                el("td", {}, a.parada),
+                el("td", {}, [a.parada, a.origen ? el("small", { class: `cp-origen ${a.origen === SIN_DICTAMEN ? "sin" : ""}` }, a.origen) : null]),
                 el("td", { class: "num" }, num(a.cantidad, 3)),
                 el("td", { class: "num" }, `${a.bultos ?? ""} ${a.bultos ? pal(a.unidad, a.bultos) : ""}`),
                 el("td", {}, [
@@ -610,13 +655,14 @@ async function pantallaCheck(vista, pedido) {
       const { lotes, sinCalidad } = await lotesCandidatos(l, buscar);
       cuerpo.lastChild.remove();
       if (buscar) cuerpo.append(el("button", { class: "volver cp-link", onclick: () => pasoLotes() }, "← Lotes sugeridos"));
-      if (!lotes.length && !sinCalidad.length) cuerpo.append(el("div", { class: "vacio" }, buscar ? `No hay un lote ${buscar.toUpperCase()} en Calidad - Planta.` : "No hay lotes de este producto registrados en Calidad - Planta. Busca el lote por su código."));
+      if (!lotes.length && !sinCalidad.length) cuerpo.append(el("div", { class: "vacio" }, buscar ? `No hay un lote ${buscar.toUpperCase()} en Calidad - Planta ni en el Excel de liberaciones.` : "No hay lotes de este producto registrados en Calidad - Planta. Busca el lote por su código."));
       const ya = new Set(asignadas(c, i).map((a) => a.lote));
       for (const x of lotes)
         cuerpo.append(
           el("button", { class: `cp-lote ${x.odoo !== null ? "sug" : ""}`, onclick: () => pasoParadas(x) }, [
             el("div", {}, [el("strong", {}, x.titulo), el("small", {}, [x.producto || "", x.fechaProd ? ` · producido el ${st.fmtDia(x.fechaProd)}` : ""])]),
             el("div", { class: "cp-lote-tags" }, [
+              x.excel ? el("span", { class: "chip cp-chip-excel", title: "Liberado en el Excel M.ASC.02R05, antes de la app" }, ORIGEN_EXCEL) : null,
               x.odoo !== null ? el("span", { class: "chip cp-chip-odoo" }, `Odoo: ${num(x.odoo, 3)} ${uomCorta(l.uom)}`) : null,
               ya.has(x.titulo) ? el("span", { class: "chip" }, "ya en este despacho") : null,
               el("span", { class: "cp-flecha" }, "›"),
@@ -626,7 +672,7 @@ async function pantallaCheck(vista, pedido) {
       for (const x of sinCalidad)
         cuerpo.append(
           el("div", { class: "cp-lote bloq" }, [
-            el("div", {}, [el("strong", {}, x.titulo), el("small", {}, "Odoo lo reservó, pero no tiene liberación registrada en Calidad - Planta")]),
+            el("div", {}, [el("strong", {}, x.titulo), el("small", {}, "Odoo lo reservó, pero no tiene liberación registrada ni en Calidad - Planta ni en el Excel")]),
             el("span", { class: "chip cp-chip-odoo" }, `Odoo: ${num(x.odoo, 3)} ${uomCorta(l.uom)}`),
           ])
         );
@@ -635,7 +681,7 @@ async function pantallaCheck(vista, pedido) {
     const pasoParadas = async (x) => {
       clear(cuerpo);
       cuerpo.append(el("div", { class: "cargando" }, `Leyendo las paradas del lote ${x.titulo}…`));
-      const paradas = await paradasDeLote(x.lote);
+      const paradas = x.excel ? paradasExcel(x) : await paradasDeLote(x.lote);
       clear(cuerpo);
       const emp = empaqueDe(l);
       const u = uomCorta(l.uom);
@@ -681,6 +727,8 @@ async function pantallaCheck(vista, pedido) {
         const otros = despachadoEnOtros(todos, c.pedido, x.titulo, p.etiqueta);
         const estado = yaEnEste.has(p.etiqueta)
           ? el("span", { class: "chip" }, "ya agregada")
+          : p.sinDictamen
+            ? el("span", { class: "cp-lib pend", title: "En el Excel la columna LIBERACIÓN está vacía" }, "Sin dictamen escrito")
           : p.apta
             ? el("span", { class: "cp-lib ok" }, "Liberado")
             : el("span", { class: `cp-lib ${p.liberacion ? "mal" : "pend"}` }, p.liberacion || "Pendiente de liberación");
@@ -689,7 +737,7 @@ async function pantallaCheck(vista, pedido) {
             chk,
             el("div", { class: "cp-par-txt" }, [
               el("strong", {}, `Parada ${p.etiqueta}`),
-              el("small", {}, [p.brix != null ? `°Bx ${num(p.brix, 2)}` : "", p.hora ? ` · ${st.fmtFecha(p.hora)}` : "", p.responsable ? ` · ${p.responsable}` : "", p.correcciones ? ` · ${p.correcciones} corrección(es)` : ""]),
+              el("small", {}, [p.brix != null ? `°Bx ${num(p.brix, 2)}` : "", p.hora ? ` · ${st.fmtFecha(p.hora)}` : "", p.dia ? ` · ${st.fmtDia(p.dia)}` : "", p.incidente ? ` · ${p.incidente}` : "", p.responsable ? ` · ${p.responsable}` : "", p.correcciones ? ` · ${p.correcciones} corrección(es)` : ""]),
               otros.length ? el("small", { class: "cp-otros" }, `Ya despachado: ${otros.join(" · ")}`) : null,
             ]),
             estado,
@@ -703,6 +751,7 @@ async function pantallaCheck(vista, pedido) {
         el("button", { class: "volver cp-link", onclick: () => pasoLotes() }, "← Otros lotes"),
         el("div", { class: "cp-lote-sel" }, [el("strong", {}, `Lote ${x.titulo}`), el("small", {}, [x.producto || "", x.fechaProd ? ` · producido el ${st.fmtDia(x.fechaProd)}` : ""])]),
         !emp.contenido ? el("div", { class: "aviso" }, "Este producto no tiene configurado el empaque: escribe las cajas/tachos y la cantidad de cada parada.") : null,
+        x.excel ? el("div", { class: "aviso cp-aviso-excel" }, "Lote liberado en el Excel M.ASC.02R05 (antes de la app). Las paradas sin dictamen escrito se pueden despachar y quedan marcadas así en el registro.") : null,
         paradas.length ? el("p", { class: "nota" }, "Marca las paradas que salen en este despacho. Solo se pueden despachar las paradas liberadas por Calidad.") : el("div", { class: "vacio" }, "Este lote no tiene paradas registradas en Calidad - Planta."),
         ...filas.map((f) => f.nodo),
         info,
@@ -719,7 +768,7 @@ async function pantallaCheck(vista, pedido) {
               if (sinBultos.length) return toast(`Faltan las ${emp.unidad.toLowerCase()} de la parada ${sinBultos.map((f) => f.p.etiqueta).join(", ")}`, "err");
               c.lineas[i] = [
                 ...asignadas(c, i),
-                ...sel.map((f) => ({ lote: x.titulo, loteId: x.lote.ID, producto: x.producto, fechaProd: x.fechaProd, parada: f.p.etiqueta, cantidad: f.fc.val(), bultos: f.fb.val(), unidad: emp.unidad })),
+                ...sel.map((f) => ({ lote: x.titulo, loteId: x.lote?.ID ?? null, producto: x.producto, fechaProd: x.excel ? f.p.dia : x.fechaProd, parada: f.p.etiqueta, cantidad: f.fc.val(), bultos: f.fb.val(), unidad: emp.unidad, ...(x.excel ? { origen: f.p.sinDictamen ? SIN_DICTAMEN : ORIGEN_EXCEL } : {}) })),
               ];
               guardar();
               h.cerrar();
@@ -1153,7 +1202,7 @@ async function verCheck(vista, pedido) {
           j === 0 ? el("td", { rowspan: String(filas.length), class: "cp-d-prod" }, [el("b", {}, l.codigo), ` - ${l.producto}`]) : null,
           j === 0 ? el("td", { rowspan: String(filas.length), class: "num cp-d-ped" }, `${num(l.cantidad, 3)}${u === "kg" ? "" : ` ${u}`}`) : null,
           el("td", {}, a ? a.lote : "—"),
-          el("td", { class: "num" }, a ? a.parada : ""),
+          el("td", { class: "num" }, a ? `${a.parada}${a.origen ? (a.origen === SIN_DICTAMEN ? " **" : " *") : ""}` : ""),
           el("td", { class: "num" }, a ? `${num(a.cantidad, 3)}${u === "kg" ? "" : ` ${u}`}` : ""),
           el("td", { class: "num" }, a ? `${a.bultos ?? ""}${a.unidad && a.unidad !== "Cajas" && a.bultos ? ` ${pal(a.unidad, a.bultos)}` : ""}` : ""),
         ])
@@ -1201,7 +1250,7 @@ async function verCheck(vista, pedido) {
         ...filasDetalle,
       ]),
       el("div", { class: "cp-d-obs" }, [
-        el("div", { class: "cp-d-obs-txt" }, [el("b", {}, "OBSERVACIONES: "), c.observaciones || ""]),
+        el("div", { class: "cp-d-obs-txt" }, [el("b", {}, "OBSERVACIONES: "), c.observaciones || "", ...notasOrigen(c).map((n) => el("div", { class: "cp-d-nota" }, n))]),
         el("table", { class: "cp-d-tabla" }, [
           tr("TOTAL KILOS DESPACHADOS", st.fmtKg(t.kg)),
           tr("TOTAL CAJAS / TACHOS DESPACHADOS", `${t.totalBultos}${Object.keys(t.bultos).length > 1 ? ` (${textoBultos(t)})` : ""}`),
