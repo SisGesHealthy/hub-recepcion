@@ -264,7 +264,7 @@ function filaLote(l, prod, dia, recargar, conProducto = false) {
     l.ID
       ? el("div", { class: "fila-botones of-lote-btns" }, [
           el("button", { class: "btn btn-sec", title: "Corregir código o fechas", onclick: () => formLote({ lote: l, prod, dia, recargar }) }, "✎"),
-          st.esAdministrador() ? el("button", { class: "btn btn-sec btn-borrar", title: "Eliminar lote (solo Sistemas)", onclick: () => eliminarLote(l, recargar) }, "🗑") : null,
+          st.puedeEliminar() ? el("button", { class: "btn btn-sec btn-borrar", title: "Eliminar lote", onclick: () => eliminarLote(l, recargar) }, "🗑") : null,
           el("a", { class: "btn btn-verde", href: `#/planta/lote/${l.ID}` }, "Registrar parada"),
         ])
       : el("span", { class: "estado estado-ambar" }, "Subiendo…"),
@@ -662,7 +662,7 @@ async function pantallaLote(vista, id, prodDe) {
                   ? el("a", { class: "btn btn-sec btn-mini", href: "#/planta/solicitudes", title: solPend.get(p.ID).Resumen || "" }, "⏳ Cambio pendiente")
                   : el("button", { class: `btn ${st.paradaIncompleta(ex) ? "btn-amarillo" : "btn-sec"} btn-mini`, type: "button", onclick: () => modificar(p) }, st.esAprobador("planta") ? (st.paradaIncompleta(ex) ? "Completar" : "✎ Editar") : st.paradaIncompleta(ex) ? "Solicitar completar" : "Solicitar cambio"),
               // Eliminar (solo Sistemas): en la misma celda para que no quede fuera de la pantalla.
-              p.ID && st.esAdministrador() ? el("button", { class: "btn btn-sec btn-mini btn-borrar", type: "button", title: "Eliminar parada (solo Sistemas)", onclick: () => eliminarParada(p) }, "🗑 Eliminar") : null]
+              p.ID && st.puedeEliminar() ? el("button", { class: "btn btn-sec btn-mini btn-borrar", type: "button", title: "Eliminar parada", onclick: () => eliminarParada(p) }, "🗑 Eliminar") : null]
             ),
           ]);
         }),

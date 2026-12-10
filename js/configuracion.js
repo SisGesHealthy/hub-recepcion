@@ -74,6 +74,7 @@ export async function render(vista) {
   const aprobCalidad = lista(CONFIG.aprobadores?.calidad || []);
   const aprobRecepcion = lista(CONFIG.aprobadores?.recepcion || []);
   const aprobCompras = lista(CONFIG.aprobadores?.compras || []);
+  const eliminadores = lista(CONFIG.eliminadores || []);
 
   // ---- contenedores (Temperaturas) ----
   const conts = CONFIG.contenedores.map((c) => ({ ...c }));
@@ -188,6 +189,8 @@ export async function render(vista) {
     const acal = lineas(aprobCalidad).map((x) => x.toLowerCase());
     const arec = lineas(aprobRecepcion).map((x) => x.toLowerCase());
     const acom = lineas(aprobCompras).map((x) => x.toLowerCase());
+    const elim = lineas(eliminadores).map((x) => x.toLowerCase());
+    if (elim.some((x) => !/^[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(x))) return toast("Pueden eliminar: escribe correos válidos, uno por línea", "err");
     if (acom.some((x) => !/^[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(x))) return toast("Aprobadores de Compras: escribe correos válidos, uno por línea", "err");
     if (arec.some((x) => !/^[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(x))) return toast("Lote e ingreso: escribe correos válidos, uno por línea", "err");
     if (acal.some((x) => !/^[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(x))) return toast("Aprobadores Calidad MP: escribe correos válidos, uno por línea", "err");
@@ -221,7 +224,7 @@ export async function render(vista) {
     const accesos = { [CONFIG.administrador]: [...st.MODULOS], ...Object.fromEntries(cuentas.map((f) => [f.correo, st.MODULOS.filter((m) => f.mods.has(m))])) };
     btn.disabled = true;
     try {
-      await st.guardarConfig({ accesos, responsablesPlanta: r, bodegueros: b, inicialesHistoricas: CONFIG.inicialesHistoricas, contenedores: conts, turnosTemperatura: ts.map((x) => x.inicio).sort(), ventanasTemperatura: Object.fromEntries(ts.map((x) => [x.inicio, x.fin])), aprobadores: { ...CONFIG.aprobadores, planta: ap, calidad: acal, recepcion: arec, compras: acom }, cuentasCalidad: cc });
+      await st.guardarConfig({ accesos, responsablesPlanta: r, bodegueros: b, inicialesHistoricas: CONFIG.inicialesHistoricas, contenedores: conts, turnosTemperatura: ts.map((x) => x.inicio).sort(), ventanasTemperatura: Object.fromEntries(ts.map((x) => [x.inicio, x.fin])), aprobadores: { ...CONFIG.aprobadores, planta: ap, calidad: acal, recepcion: arec, compras: acom }, cuentasCalidad: cc, eliminadores: elim });
       toast("Configuración guardada: cada equipo la toma al volver a abrir la app");
     } catch (e) {
       toast("No se pudo guardar en SharePoint: " + e.message, "err");
@@ -257,6 +260,9 @@ export async function render(vista) {
       el("h3", {}, "Cuentas de Calidad (Liberación en proceso)"),
       el("p", { class: "nota" }, "Para estas cuentas, sensorial y controles PPRO/PCC son obligatorios al registrar una parada y pueden completar los que dejó Producción. Para las demás cuentas (ej. Producción) son opcionales: la parada queda «Pendiente de Calidad»."),
       el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Un correo por línea"), ctasCalidad]),
+      el("h3", {}, "Pueden eliminar lotes y paradas (Calidad - Planta)"),
+      el("p", { class: "nota" }, "Estas cuentas ven el botón 🗑 en los lotes y las paradas. Se pide justificación y queda una copia completa del registro en Solicitudes de modificación (se puede recuperar). Sistemas siempre puede."),
+      el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Un correo por línea"), eliminadores]),
     ]),
     el("section", { class: "card config" }, [
       el("h2", {}, "Contenedores (Temperaturas)"),

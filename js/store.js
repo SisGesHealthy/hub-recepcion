@@ -1681,6 +1681,13 @@ export async function listarLotes() {
 // Eliminar un lote y sus paradas (solo Sistemas). Antes se guarda una copia
 // completa en SolicitudesModificacion (constancia + respaldo para recuperarlo).
 export const esAdministrador = () => !!usuario && usuario.correo === CONFIG.administrador && !usuario.verComo;
+// ¿Puede eliminar lotes/paradas? Sistemas o las cuentas de Configuración → eliminadores.
+export const puedeEliminar = () => {
+  if (!usuario) return false;
+  if (esAdministrador()) return true;
+  const c = (correoVista() || "").toLowerCase();
+  return c === CONFIG.administrador || (CONFIG.eliminadores || []).some((x) => x.toLowerCase() === c);
+};
 
 export async function paradasParaEliminar(lote) {
   // sin red: falla (no se borra a medias)
@@ -1689,7 +1696,7 @@ export async function paradasParaEliminar(lote) {
 
 // Eliminar UNA parada (solo Sistemas): constancia + copia completa en Solicitudes.
 export async function eliminarParada(lote, parada, etiqueta, justificacion) {
-  if (!esAdministrador()) throw new Error("Solo Sistemas puede eliminar registros.");
+  if (!puedeEliminar()) throw new Error("Esta cuenta no tiene permiso para eliminar registros.");
   const limpio = Object.fromEntries(Object.entries(parada).filter(([k, v]) => !k.startsWith("odata") && !/^(AuthorId|EditorId|GUID|ComplianceAssetId|FileSystemObjectType|ServerRedirectedEmbedUri|ServerRedirectedEmbedUrl|ContentTypeId|Attachments|OData__UIVersionString)$/.test(k) && v !== null && v !== ""));
   const Title = nuevoCodigo();
   await encolar({
@@ -1710,7 +1717,7 @@ export async function eliminarParada(lote, parada, etiqueta, justificacion) {
 }
 
 export async function eliminarLote(lote, paradas, justificacion) {
-  if (!esAdministrador()) throw new Error("Solo Sistemas puede eliminar registros.");
+  if (!puedeEliminar()) throw new Error("Esta cuenta no tiene permiso para eliminar registros.");
   const limpio = (x) => Object.fromEntries(Object.entries(x).filter(([k, v]) => !k.startsWith("odata") && !/^(AuthorId|EditorId|GUID|ComplianceAssetId|FileSystemObjectType|ServerRedirectedEmbedUri|ServerRedirectedEmbedUrl|ContentTypeId|Attachments|OData__UIVersionString)$/.test(k) && v !== null && v !== ""));
   const Title = nuevoCodigo();
   await encolar({
@@ -1991,6 +1998,7 @@ function aplicarConfig(cfg) {
   if (cfg?.ventanasTemperatura) CONFIG.ventanasTemperatura = cfg.ventanasTemperatura;
   if (cfg?.aprobadores) CONFIG.aprobadores = { ...CONFIG.aprobadores, ...cfg.aprobadores };
   if (Array.isArray(cfg?.cuentasCalidad)) CONFIG.cuentasCalidad = cfg.cuentasCalidad;
+  if (Array.isArray(cfg?.eliminadores)) CONFIG.eliminadores = cfg.eliminadores;
   if (cfg?.inicialesHistoricas) CONFIG.inicialesHistoricas = { ...CONFIG.inicialesHistoricas, ...cfg.inicialesHistoricas };
   // Equipos agregados con "Otro" en Liberación de equipos: [{ area, nombre }].
   if (Array.isArray(cfg?.limpiezaEquiposExtra)) CONFIG.limpieza.extra = cfg.limpiezaEquiposExtra.filter((e) => e?.area && e?.nombre);

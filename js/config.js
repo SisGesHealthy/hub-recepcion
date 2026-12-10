@@ -120,6 +120,9 @@ export const CONFIG = {
   // controles (PPRO/PCC) son obligatorios. Para el resto (ej. Producción) son
   // opcionales y quedan "pendientes de Calidad". Se edita en Configuración.
   cuentasCalidad: ["calidad@healthyfood.com.ec", "calidad2@healthyfood.com.ec"],
+  // Cuentas que pueden ELIMINAR lotes y paradas de Calidad - Planta (queda
+  // copia completa en Solicitudes). Sistemas siempre puede. Se edita en Configuración.
+  eliminadores: [],
   aprobadores: {
     planta: ["calidad@healthyfood.com.ec", "sistemasdegestion@healthyfood.com.ec"],
     // Liberaciones de MP ya guardadas (misma lógica que Planta).
