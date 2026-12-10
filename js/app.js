@@ -12,6 +12,7 @@ const vista = document.getElementById("vista");
 const DEPTOS = {
   compras: { titulo: "Compras", sub: "Órdenes de recepción de fruta", icono: "🛒", ruta: "#/compras" },
   bodega: { titulo: "Bodega", sub: "Recepción de fruta por pallet", icono: "🚚", ruta: "#/bodega" },
+  despacho: { titulo: "Check Packing", sub: "Despacho de producto terminado", icono: "📦", ruta: "#/despacho" },
   calidad: { titulo: "Calidad", sub: "Liberación de materia prima", icono: "🧪", ruta: "#/calidad" },
   planta: { titulo: "Calidad - Planta", sub: "Liberación de producto en proceso", icono: "🏭", ruta: "#/planta" },
   equipos: { titulo: "Liberación de equipos", sub: "Limpieza · hisopado con luminómetro", icono: "🧽", ruta: "#/equipos" },
@@ -210,6 +211,7 @@ async function rutear() {
   else if (seccion === "compras") (await import("./compras.js")).render(vista, resto);
   else if (seccion === "averias") (await import("./averias.js")).render(vista);
   else if (seccion === "turno") (await import("./turno.js")).render(vista, resto);
+  else if (seccion === "despacho") (await import("./despacho.js")).render(vista, resto);
 }
 
 function inicio(u) {

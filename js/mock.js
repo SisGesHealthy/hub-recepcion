@@ -208,7 +208,122 @@ export function ofsDemo() {
       { codigo: "SALS009", producto: "SALSA DE ARANDANO", peso_kg: 1, uom_producto: "kg", clientes: ["KAARUFOOD CIA LTDA", "REYLACTEOS C.L."] },
     ],
     clientes: ["KAARUFOOD CIA LTDA", "PROBA LLC", "REYLACTEOS C.L.", "UNILEVER ANDINA ECUADOR S.A."],
+    despachos: despachosDemo(),
   };
+}
+
+// ---------- Check Packing (despachos de producto terminado) ----------
+
+// Pedidos de venta con la misma forma que exporta scripts/exportar_of.py
+// (leer_despachos). Copian pedidos reales de Odoo (S00078 de Kaaru del 03/06,
+// S00305, S00300…) movidos a los días de hoy, con códigos de lote de estos días.
+export function despachosDemo() {
+  const f = (h, m = 0, d = 0) => hoyA(h, m, d);
+  const L = (codigo, producto, cantidad, uom, peso_kg, lotes) => ({ codigo, producto, cantidad, uom, entregado: 0, peso_kg, lotes_odoo: lotes.map(([lote, c]) => ({ lote, cantidad: c })) });
+  return [
+    {
+      pedido: "S00078", id: 78, cliente: "KAARUFOOD CIA LTDA", entrega: "KAARUFOOD CIA LTDA", ref_cliente: "OC No. P05063", fecha: f(14, 0), bodega: "PRODUCTO TERMINADO",
+      albaranes: ["PDT/OUT/00049"], estado: "Por despachar", despachado_el: "",
+      lineas: [
+        L("TOPP008", "TOPPING DE FRUTILLA 12 BX", 588, "kg", 1, [["L3382609", 588]]),
+        L("TOPP002", "TOPPING DE PIÑA 20BX 2 KG", 30, "kg", 1, [["L3392609", 30]]),
+        L("PULP011", "PULPA DE ARANDANO 8 KG", 144, "kg", 1, [["L3402609", 144]]),
+        L("PULP020", "PULPA DE MORA 14KG", 476, "kg", 1, [["L3412609", 476]]),
+        L("PULP006", "PULPA DE FRESA 12 KG", 72, "kg", 1, [["L3342609", 72]]),
+      ],
+    },
+    {
+      pedido: "S00305", id: 305, cliente: "ECUAJUGOS SA", entrega: "ECUAJUGOS SA", ref_cliente: "PO 4500022110", fecha: f(16, 0), bodega: "PRODUCTO TERMINADO",
+      albaranes: ["PDT/OUT/00229"], estado: "Por despachar", despachado_el: "",
+      lineas: [L("PULP005", "PULPA DE NARANJILLA 16 KG", 1760, "kg", 1, [["L3422603", 1760]])],
+    },
+    {
+      pedido: "S00300", id: 300, cliente: "NATURANDINA AMERICA IMPORT SL", entrega: "NATURANDINA AMERICA IMPORT SL", ref_cliente: "PO: 26001409", fecha: f(11, 0, 1), bodega: "PRODUCTO TERMINADO",
+      albaranes: [], estado: "Por despachar", despachado_el: "",
+      lineas: [
+        L("PTEXP015", "Pulpa Maracuyá America x 250 gr (CAJAS 10 UDS)", 6840, "Units", 0.25, [["L3242615", 6840]]),
+        L("PTEXP021", "Tomate Arbol Congelado América x 500gr (Cajas de 12 uds)", 1584, "Units", 0.5, [["L3322615", 1584]]),
+      ],
+    },
+    {
+      pedido: "S00303", id: 303, cliente: "REYLACTEOS C.L.", entrega: "REYLACTEOS C.L.", ref_cliente: "OD 22614 DEL 17/11/2026", fecha: f(13, 0, 2), bodega: "PRODUCTO TERMINADO",
+      albaranes: [], estado: "Por despachar", despachado_el: "",
+      lineas: [L("SALS009", "SALSA DE ARANDANO", 1500, "kg", 1, [])],
+    },
+    {
+      pedido: "S00257", id: 257, cliente: "PROBA LLC", entrega: "PROBA LLC", ref_cliente: "", fecha: f(15, 0, -1), bodega: "PRODUCTO TERMINADO",
+      albaranes: ["ECLA/OUT/00037"], estado: "Despachado", despachado_el: f(17, 15, -1),
+      lineas: [L("PTEXP002", "SOURSOP PULP 12 X 14 OZ", 1980, "Caja de 12", 4.764, [["HF PB 326 26", 1620], ["HF PB 331 26", 360]])],
+    },
+  ];
+}
+
+// Lotes y paradas liberadas en Calidad - Planta para los productos de los
+// despachos del demo (una vez). Incluye una parada no liberada, una con
+// bloqueo parcial y una sin dictamen para ver cómo se bloquean.
+export async function sembrarDespachoDemo() {
+  // Los empaques ya vienen de config.js (los llenó Bodega el 10/12/2026): se
+  // quitan los 4 de prueba que el demo guardaba antes en configuracion.json.
+  if (!(await kv.get("demoEmpaquesBodega"))) {
+    const { CONFIG } = await import("./config.js");
+    const { carpeta, nombre } = CONFIG.archivoConfig;
+    try {
+      const cfg = JSON.parse(await api.leerTexto(`${carpeta}/${nombre}`));
+      if (cfg.empaquesDespacho) {
+        delete cfg.empaquesDespacho;
+        await api.escribirArchivo(carpeta, nombre, JSON.stringify(cfg, null, 2));
+      }
+    } catch {}
+    await kv.set("demoEmpaquesBodega", true);
+  }
+  if (await kv.get("demoDespachoSembrado")) return;
+  const cat = [
+    ["TOPP008", "TOPPING DE FRUTILLA 12 BX", "KAARUFOOD"],
+    ["TOPP002", "TOPPING DE PIÑA 20BX 2 KG", "KAARUFOOD"],
+    ["PULP011", "PULPA DE ARANDANO 8 KG", "KAARUFOOD"],
+    ["PULP020", "PULPA DE MORA 14KG", "KAARUFOOD"],
+    ["PULP006", "PULPA DE FRESA 12 KG", "KAARUFOOD"],
+    ["PULP005", "PULPA DE NARANJILLA 16 KG", "ECUAJUGOS"],
+    ["PTEC015", "PULPA DE MARACUYA MERICA 250 g", "MERICA"],
+    ["PTEC021", "TOMATE DE ARBOL ENTERO MERICA UNIDAD 500 g", "MERICA"],
+    ["SALS009", "SALSA DE ARANDANO", "REYLACTEOS"],
+    ["PTEC002", "PULPA DE GUANABANA GOYA USA UNIDAD 397 g", "PROBA"],
+  ];
+  const existentes = await api.items("catalogo");
+  const prod = {};
+  for (const [cod, nom, cli] of cat) {
+    const ya = existentes.find((c) => c.Title === cod);
+    prod[cod] = ya || (await api.add("catalogo", { Title: cod, field_1: nom, field_2: cli, Ordenamiento: `${cli}  - ${nom} - ${cli}` }));
+  }
+  // [lote, código, días atrás, paradas: [n, °Bx, liberación, corrección?]]
+  const lotes = [
+    ["L3382609", "TOPP008", 6, [[1, 12.1, "Liberado"], [2, 11.4, "Liberado"], [2, 12.0, "Liberado", true], [3, 12.3, "No liberado"]]],
+    ["L3372609", "TOPP008", 7, [[1, 12.2, "Liberado"], [2, 12.0, "Liberado"]]],
+    ["L3392609", "TOPP002", 5, [[1, 20.4, "Liberado"]]],
+    ["L3402609", "PULP011", 4, [[1, 13.0, "Liberado"], [2, 12.8, "Liberado"]]],
+    ["L3412609", "PULP020", 3, [[1, 9.1, "Liberado"], [2, 9.0, ""]]],
+    ["L3342609", "PULP006", 10, [[1, 8.2, "Liberado"]]],
+    ["L3422603", "PULP005", 2, [[1, 9.6, "Liberado"], [2, 9.8, "Liberado"], [3, 9.7, "Liberado"], [4, 9.9, "Liberado"], [5, 9.5, "Bloqueo parcial"]]],
+    ["L3242615", "PTEC015", 20, [[1, 14.1, "Liberado"], [2, 13.9, "Liberado"], [3, 14.0, "Liberado"]]],
+    ["L3322615", "PTEC021", 12, [[1, 11.0, "Liberado"], [2, 11.2, "Liberado"]]],
+    ["L3432607", "SALS009", 1, [[1, 35.1, "Liberado"], [2, 35.4, "Liberado"], [3, 35.0, "Liberado"]]],
+    ["L3192607", "SALS009", 25, [[1, 34.8, "Liberado"]]],
+    ["HF PB 326 26", "PTEC002", 18, [[1, 12.5, "Liberado"], [2, 12.6, "Liberado"]]],
+  ];
+  for (const [titulo, cod, dias, paradas] of lotes) {
+    const p = prod[cod];
+    const fp = hoyA(0, 0, -dias);
+    await api.add("lotes", { Title: titulo, field_2: fp, field_3: hoyA(0, 0, 365 - dias), field_4: "Programado", Producto_x002d_CODId: p.ID, Fechadeproducci_x00f3_n: fp });
+    let i = 0;
+    for (const [n, bx, lib, corr] of paradas) {
+      const r = await api.add("registros", {
+        Title: titulo, field_1: n, field_2: bx, field_3: 3.4, field_4: 1.1, field_9: "Samantha Fajardo", Repeticion: !!corr, NumRepeticion: corr ? 1 : null,
+        Fecha_produccion: fp, COD_Producto: p.Ordenamiento, Liberacion: lib || null, Color: "OK", PPRODesinfeccion: "Cumple", PPROFiltrado: "Cumple", PCC1Pasteurizado: "Cumple", PCC2Pernos: "Cumple",
+      });
+      await api.update("registros", r.ID, { Created: hoyA(7 + i++, 30, -dias) });
+    }
+  }
+  await kv.set("demoDespachoSembrado", true);
 }
 
 // Marcaciones de Hub Asistencia de hoy (misma forma que RegistrosAsistencia),

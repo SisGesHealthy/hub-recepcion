@@ -148,6 +148,79 @@ def leer_catalogo(x):
     }
 
 
+DESPACHO_DIAS_ATRAS, DESPACHO_DIAS_ADELANTE = 15, 21
+ESTADOS_PICKING_FIN = ("done", "cancel")
+
+
+def leer_despachos(x):
+    """Check Packing (Bodega): pedidos de venta confirmados por fecha de entrega
+    comprometida, con sus productos y los lotes que Odoo reservó o despachó.
+    Las cajas/tachos NO están en Odoo: se configuran en la app."""
+    hoy = dt.datetime.now(TZ).date()
+    desde = hoy - dt.timedelta(days=DESPACHO_DIAS_ATRAS)
+    hasta = hoy + dt.timedelta(days=DESPACHO_DIAS_ADELANTE)
+    a_utc = lambda d: dt.datetime.combine(d, dt.time(0), TZ).astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    pedidos = x(
+        "sale.order", "search_read",
+        [["state", "in", ["sale", "done"]], ["commitment_date", ">=", a_utc(desde)], ["commitment_date", "<", a_utc(hasta + dt.timedelta(days=1))]],
+        fields=["name", "partner_id", "partner_shipping_id", "commitment_date", "client_order_ref", "order_line", "picking_ids", "warehouse_id"],
+        order="commitment_date",
+    )
+    lineas = x("sale.order.line", "read", [l for p in pedidos for l in p["order_line"]],
+               fields=["order_id", "product_id", "product_uom_qty", "product_uom", "qty_delivered", "display_type"]) if pedidos else []
+    prod_ids = list({l["product_id"][0] for l in lineas if l.get("product_id")})
+    prods = {p["id"]: p for p in x("product.product", "read", prod_ids, fields=["default_code", "name", "weight", "type"])} if prod_ids else {}
+    pickings = {p["id"]: p for p in x("stock.picking", "read", [i for p in pedidos for i in p["picking_ids"]],
+                                       fields=["name", "state", "picking_type_code", "date_done"])} if pedidos else {}
+    # Lotes por pedido y producto: los de la salida al cliente si existe; si no,
+    # los de cualquier movimiento del pedido (preparación / reserva).
+    mls = x("stock.move.line", "search_read", [["picking_id", "in", list(pickings)], ["lot_id", "!=", False]],
+            fields=["picking_id", "product_id", "lot_id", "quantity"]) if pickings else []
+    out = []
+    for p in pedidos:
+        salidas = [pickings[i] for i in p["picking_ids"] if i in pickings and pickings[i]["picking_type_code"] == "outgoing" and pickings[i]["state"] != "cancel"]
+        ids_ped = set(p["picking_ids"])
+        ids_sal = {s["id"] for s in salidas}
+        items = []
+        for l in lineas:
+            if l["order_id"][0] != p["id"] or l.get("display_type") or not l.get("product_id"):
+                continue
+            pr = prods.get(l["product_id"][0], {})
+            if pr.get("type") == "service":
+                continue
+            lotes = {}
+            propias = [m for m in mls if m["picking_id"][0] in ids_ped and m["product_id"][0] == l["product_id"][0]]
+            de_salida = [m for m in propias if m["picking_id"][0] in ids_sal]
+            for m in de_salida or [m for m in propias if m["picking_id"][0] == max(m2["picking_id"][0] for m2 in propias)]:
+                lotes[m["lot_id"][1]] = lotes.get(m["lot_id"][1], 0) + m["quantity"]
+            items.append({
+                "codigo": pr.get("default_code") or "",
+                "producto": pr.get("name") or l["product_id"][1],
+                "cantidad": l["product_uom_qty"],
+                "uom": l["product_uom"][1] if l.get("product_uom") else "",
+                "entregado": l.get("qty_delivered") or 0,
+                "peso_kg": pr.get("weight") or 0,
+                "lotes_odoo": [{"lote": k, "cantidad": v} for k, v in lotes.items()],
+            })
+        if not items:
+            continue
+        despachado = bool(salidas) and all(s["state"] == "done" for s in salidas)
+        out.append({
+            "pedido": p["name"],
+            "id": p["id"],
+            "cliente": p["partner_id"][1] if p["partner_id"] else "",
+            "entrega": p["partner_shipping_id"][1] if p.get("partner_shipping_id") else "",
+            "ref_cliente": p.get("client_order_ref") or "",
+            "fecha": p["commitment_date"].replace(" ", "T") + "Z",
+            "bodega": p["warehouse_id"][1] if p.get("warehouse_id") else "",
+            "albaranes": [s["name"] for s in salidas],
+            "estado": "Despachado" if despachado else "Por despachar",
+            "despachado_el": max((s["date_done"] for s in salidas if s.get("date_done")), default="").replace(" ", "T") + ("Z" if despachado else ""),
+            "lineas": items,
+        })
+    return out
+
+
 def cifrar(datos: dict, clave_b64: str) -> dict:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -201,6 +274,11 @@ def escribir_si_cambia(ruta, datos, clave):
 def main():
     x = odoo()
     datos = leer_ofs(x)
+    # Check Packing: si falla, las OF siguen saliendo (no se cae Calidad - Planta).
+    try:
+        datos["despachos"] = leer_despachos(x)
+    except Exception as e:  # noqa: BLE001
+        print(f"AVISO despachos: {e}", file=sys.stderr)
     operadores = leer_operadores(x)
     if "--plano" in sys.argv:
         print(json.dumps({**datos, "operadores": [{**o, "foto": bool(o["foto"])} for o in operadores]}, ensure_ascii=False, indent=1))

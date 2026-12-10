@@ -94,7 +94,7 @@ export function imagen({ blob, remota }, clase = "") {
 }
 
 // Panel de firma con dedo/lápiz. Devuelve { nodo, vacio(), blob(), limpiar() }.
-export function panelFirma() {
+export function panelFirma(etiqueta = "Firma del proveedor / transportista") {
   const canvas = el("canvas", { class: "firma-canvas" });
   const ctx = canvas.getContext("2d");
   let trazos = 0;
@@ -134,7 +134,7 @@ export function panelFirma() {
   new ResizeObserver(() => ajustar()).observe(canvas);
   const nodo = el("div", { class: "firma-wrap" }, [
     canvas,
-    el("span", { class: "firma-linea" }, "Firma del proveedor / transportista"),
+    el("span", { class: "firma-linea" }, etiqueta),
     el("button", { class: "firma-limpiar", type: "button", onclick: () => ajustar() }, "Borrar firma"),
   ]);
   return {

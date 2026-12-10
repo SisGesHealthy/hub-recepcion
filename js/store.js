@@ -32,7 +32,7 @@ export function getApi() {
 
 // ---------------- usuario y accesos ----------------
 
-export const MODULOS = ["compras", "bodega", "calidad", "planta", "equipos", "pesos", "temp", "averias", "config", "r04", "r05", "turno"];
+export const MODULOS = ["compras", "bodega", "despacho", "calidad", "planta", "equipos", "pesos", "temp", "averias", "config", "r04", "r05", "turno"];
 const accesosDe = (c) => (c === CONFIG.administrador ? [...MODULOS] : CONFIG.accesos[c] || []);
 
 export function setUsuario(nombre, correo) {
@@ -55,6 +55,7 @@ const correoVista = () => usuario?.verComo || usuario?.correo;
 // ---------------- utilidades ----------------
 
 const TZ = "America/Guayaquil";
+const EMPAQUES_BASE = { ...CONFIG.checkPacking.empaques }; // empaques de config.js (Bodega, 10/12/2026)
 export function fmtFecha(iso, conHora = true) {
   if (!iso) return "";
   const o = { timeZone: TZ, day: "2-digit", month: "2-digit", year: "numeric" };
@@ -138,6 +139,11 @@ async function ejecutar(op) {
     if (op.foto && blob) await api.attachImage(op.lista, id, op.foto.campo, blob, op.foto.ext);
     const todos = { ...(op.campos || {}), ...(op.camposFinales || {}) };
     if (Object.keys(todos).length) await api.update(op.lista, id, todos);
+  } else if (op.tipo === "upsertWhere") {
+    // Actualiza si ya existe (por op.where) y si no lo crea (Check packing: líneas).
+    const it = await buscarUno(op.lista, op.where);
+    if (it) await api.update(op.lista, it.ID, op.campos);
+    else await api.add(op.lista, op.campos);
   } else if (op.tipo === "removeWhere") {
     const it = await buscarUno(op.lista, op.where);
     if (it) await api.remove(op.lista, it.ID);
@@ -150,11 +156,11 @@ let repetir = false;
 // Grupos independientes de la cola: un registro que falla solo detiene a los
 // de su grupo (el orden importa dentro de una recepción), no a los demás.
 // Ej. una temperatura con error ya no deja trabados los pallets.
-const GRUPO = { temperaturas: "Temperaturas", controlPesos: "Control de pesos", parametrosPeso: "Control de pesos", lotes: "Calidad - Planta", registros: "Calidad - Planta", solicitudes: "Solicitudes de modificación", limpiezasEq: "Liberación de equipos", hisopadosEq: "Liberación de equipos" };
+const GRUPO = { temperaturas: "Temperaturas", controlPesos: "Control de pesos", parametrosPeso: "Control de pesos", lotes: "Calidad - Planta", registros: "Calidad - Planta", solicitudes: "Solicitudes de modificación", limpiezasEq: "Liberación de equipos", hisopadosEq: "Liberación de equipos", checkPacking: "Check packing", checkPackingLineas: "Check packing" };
 const grupoDe = (op) => GRUPO[op.lista] || "Recepción y liberación";
 
 // Para módulos con su propia capa de datos (Liberación de equipos): misma cola.
-export const encolarOperacion = (op) => encolar(op);
+export const encolarOperacion = (op, blob) => encolar(op, blob);
 export const operacionesPendientes = () => idb.getAll("outbox");
 
 export function sincronizar() {
@@ -1994,6 +2000,8 @@ function aplicarConfig(cfg) {
         if (!(cfg.accesosVersion >= 5) && mods.includes("planta") && !mods.includes("equipos")) mods = [...mods, "equipos"];
         // v6: Reporte de cambio de turno solo para calidad2 (lo envía la analista de Calidad).
         if (!(cfg.accesosVersion >= 6) && k.trim().toLowerCase() === "calidad2@healthyfood.com.ec" && !mods.includes("turno")) mods = [...mods, "turno"];
+        // v7: Check Packing (despacho de PT) para las cuentas de Bodega.
+        if (!(cfg.accesosVersion >= 7) && ["bodega@healthyfood.com.ec", "bodega2@healthyfood.com.ec"].includes(k.trim().toLowerCase()) && !mods.includes("despacho")) mods = [...mods, "despacho"];
         return [k.trim().toLowerCase(), mods];
       })
     );
@@ -2013,6 +2021,13 @@ function aplicarConfig(cfg) {
   // Reporte de cambio de turno: el enlace del webhook del canal de Teams vive SOLO aquí
   // (configuracion.json en SharePoint), nunca en el código publicado en GitHub.
   if (cfg?.reporteTurno) CONFIG.reporteTurno = { ...CONFIG.reporteTurno, ...cfg.reporteTurno };
+  // Check Packing: empaque por producto (unidad, contenido por bulto, conservación).
+  // Lo editado en la app (configuracion.json) se suma a la base de config.js.
+  if (cfg?.empaquesDespacho && typeof cfg.empaquesDespacho === "object") {
+    const emp = { ...EMPAQUES_BASE };
+    for (const [cod, v] of Object.entries(cfg.empaquesDespacho)) if (v) emp[cod] = { ...(EMPAQUES_BASE[cod] || {}), ...v };
+    CONFIG.checkPacking.empaques = emp;
+  }
   if (Array.isArray(cfg?.limpiezaEquiposExtra)) CONFIG.limpieza.extra = cfg.limpiezaEquiposExtra.filter((e) => e?.area && e?.nombre);
 }
 
@@ -2040,6 +2055,32 @@ export async function agregarEquipoLimpieza(nombre, area) {
   await kv.set("cache:config", cfg);
   aplicarConfig(cfg);
   return eq;
+}
+
+// Check Packing → «Empaques por producto»: guarda en configuracion.json
+// (clave empaquesDespacho) los productos cambiados. Se relee el archivo justo
+// antes de escribir para no pisar cambios de otra cuenta; sin señal no se
+// escribe (lanza el error). cambios = { CODIGO: {unidad, contenido, conservacion} | null }.
+export async function guardarEmpaquesDespacho(cambios) {
+  const { carpeta, nombre: archivo } = CONFIG.archivoConfig;
+  let cfg;
+  try {
+    cfg = JSON.parse(await api.leerTexto(`${carpeta}/${archivo}`));
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    cfg = (await kv.get("cache:config")) || {};
+  }
+  const emp = { ...(cfg.empaquesDespacho || {}) };
+  const marca = { por: usuario?.correo || "", fecha: new Date().toISOString() };
+  for (const [cod, v] of Object.entries(cambios)) {
+    if (v) emp[cod] = { ...v, ...marca };
+    else delete emp[cod];
+  }
+  cfg.empaquesDespacho = emp;
+  await api.escribirArchivo(carpeta, archivo, JSON.stringify(cfg, null, 2));
+  await kv.set("cache:config", cfg);
+  aplicarConfig(cfg);
+  return emp;
 }
 
 // Al abrir la app NO se espera a SharePoint: se aplica al instante la última
@@ -2092,14 +2133,16 @@ export async function guardarConfig(cfg) {
   const previo = (await kv.get("cache:config")) || {};
   let extra = previo.limpiezaEquiposExtra;
   let reporteTurno = previo.reporteTurno;
+  let empaques = previo.empaquesDespacho;
   try {
     const actual = JSON.parse(await api.leerTexto(`${carpeta}/${nombre}`));
     extra = actual.limpiezaEquiposExtra ?? extra;
     reporteTurno = actual.reporteTurno ?? reporteTurno;
+    empaques = actual.empaquesDespacho ?? empaques;
   } catch {}
   // El canal del reporte de turno se conserva si la pantalla no lo manda.
   if (cfg.reporteTurno) reporteTurno = cfg.reporteTurno;
-  const datos = { ...cfg, ...(extra ? { limpiezaEquiposExtra: extra } : {}), ...(reporteTurno ? { reporteTurno } : {}), accesosVersion: 6, actualizado: new Date().toISOString(), por: usuario?.correo || "" };
+  const datos = { ...cfg, ...(extra ? { limpiezaEquiposExtra: extra } : {}), ...(reporteTurno ? { reporteTurno } : {}), ...(empaques ? { empaquesDespacho: empaques } : {}), accesosVersion: 7, actualizado: new Date().toISOString(), por: usuario?.correo || "" };
   await api.escribirArchivo(carpeta, nombre, JSON.stringify(datos, null, 2));
   await kv.set("cache:config", datos);
   await cargarConfig();
@@ -2251,6 +2294,7 @@ export const REQUISITOS = {
   calidad: { ordenes: "editar", liberaciones: "editar", recepciones: "leer", pallets: "leer" },
   planta: { lotes: "editar", registros: "editar", catalogo: "leer", solicitudes: "editar" },
   equipos: { limpiezasEq: "editar", hisopadosEq: "editar", asistencia: "leer" },
+  despacho: { checkPacking: "editar", checkPackingLineas: "editar", lotes: "leer", registros: "leer", catalogo: "leer" },
   pesos: { controlPesos: "editar", parametrosPeso: "leer", lotes: "leer", catalogo: "leer" },
   temp: { temperaturas: "editar" },
   averias: {},

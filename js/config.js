@@ -47,6 +47,8 @@ export const CONFIG = {
       asistencia: "Lists/RegistrosAsistencia", // Hub Asistencia (solo lectura): quién marcó ingreso hoy
       limpiezasEq: "Lists/LiberacionEquipos", // Liberación de equipos: una fila por limpieza (cabecera)
       hisopadosEq: "Lists/HisopadosEquipos", // Liberación de equipos: una fila por hisopado (detalle)
+      checkPacking: "Lists/CheckPacking", // Check packing (P.BOD.01.R07): una fila por pedido de venta despachado
+      checkPackingLineas: "Lists/CheckPackingLineas", // Check packing: una fila por producto · lote · parada
     },
   },
 
@@ -163,11 +165,135 @@ export const CONFIG = {
     ubicacion: "CÁMARA", // ubicación por defecto del producto liberado
   },
 
+  // Check Packing (módulo "despacho", registro P.BOD.01.R07): Bodega arma el
+  // despacho de producto terminado a partir de los pedidos de venta de Odoo
+  // (los exporta scripts/exportar_of.py en el mismo archivo cifrado de las OF)
+  // y de los lotes/paradas que liberó Calidad - Planta (listas Lotes y Registros).
+  // DEMO: los check packing se guardan solo en el equipo (kv "despacho:checks")
+  // hasta crear las listas CheckPacking (cabecera) y CheckPackingLineas (detalle).
+  checkPacking: {
+    formato: { codigo: "P.BOD.01.R07", version: "01", fecha: "17/04/2025" },
+    // Término general del bulto: se elige por producto en «Empaques por producto».
+    unidades: ["Cajas", "Tachos", "Baldes", "Fundas", "Sacos", "Bidones"],
+    // Temperatura requerida del despacho (se elige en el check; la sugerida sale
+    // de la conservación configurada de los productos).
+    temperaturas: {
+      Refrigerado: { min: 3, max: 7 },
+      Congelado: { min: -30, max: -15 },
+    },
+    // Empaque por código de producto (valor inicial; el vigente se edita en la
+    // app y se guarda en configuracion.json → empaquesDespacho):
+    //   { unidad: "Cajas", contenido: 14, conservacion: "Refrigerado" }
+    // contenido = cantidad de un bulto en la unidad de medida de la venta en Odoo
+    // (kg, Units…). Sin configurar se deduce del nombre (14KG, CAJAS 10 UDS).
+    // porCaja = unidades dentro de la caja cuando Odoo ya vende por caja («Caja
+    // de 12»): solo informativo, el bulto es 1 caja de Odoo.
+    // Base: Empaques_Productos_CheckPacking.xlsx llenado con Bodega (10/12/2026).
+    empaques: {
+      PULP025: { unidad: "Tachos", contenido: 16, producto: "PULPA DE MANGO 16 KG", uom: "kg" },
+      SALS007: { unidad: "Cajas", contenido: 8, producto: "SALSA DE CHOCOLATE 1 KG", uom: "kg" },
+      PULP006: { unidad: "Cajas", contenido: 12, producto: "PULPA DE FRESA 12 KG", uom: "kg" },
+      TOPP008: { unidad: "Cajas", contenido: 14, producto: "TOPPING DE FRUTILLA 12 BX", uom: "kg" },
+      PULP011: { unidad: "Cajas", contenido: 8, producto: "PULPA DE ARANDANO 8 KG", uom: "kg" },
+      PULP020: { unidad: "Cajas", contenido: 14, producto: "PULPA DE MORA 14KG", uom: "kg" },
+      PULP021: { unidad: "Fundas", contenido: 1, producto: "PULPA DE MORA 150 g", uom: "Units" },
+      PULP002: { unidad: "Cajas", contenido: 12, producto: "PULPA DE MORA 41 BX 12 KG", uom: "kg" },
+      PTEXP004: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "GUAVA PULP 12 X 14 OZ", uom: "Caja de 12" },
+      TOPP002: { unidad: "Fundas", contenido: 2, producto: "TOPPING DE PIÑA 20BX 2 KG", uom: "kg" },
+      PTEXP002: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "SOURSOP PULP 12 X 14 OZ", uom: "Caja de 12" },
+      PULP022: { unidad: "Fundas", contenido: 1, producto: "PULPA DE GUANABANA 150 g", uom: "Units" },
+      PULP023: { unidad: "Fundas", contenido: 1, producto: "PULPA DE NARANJILLA 150 g", uom: "Units" },
+      PTEXP018: { unidad: "Cajas", contenido: 10, producto: "Pulpa Guanabana America x 250 gr (CAJAS 10 UDS)", uom: "Units" },
+      PTEXP003: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "NARANJILLA PULP 12 X 14 OZ", uom: "Caja de 12" },
+      PTEXP015: { unidad: "Cajas", contenido: 10, producto: "Pulpa Maracuyá America x 250 gr (CAJAS 10 UDS)", uom: "Units" },
+      PTEXP012: { unidad: "Cajas", contenido: 10, producto: "Pulpa Mango America x 250 gr (CAJAS 10 UDS)", uom: "Units" },
+      PTEXP014: { unidad: "Cajas", contenido: 10, producto: "Maracuyá C/ Pepas x 500 gr (CAJAS 10 UDS)", uom: "Units" },
+      PTEXP017: { unidad: "Cajas", contenido: 10, producto: "Pulpa Guayaba America x 250 gr (CAJAS 10 UDS)", uom: "Units" },
+      PTEXP020: { unidad: "Cajas", contenido: 10, producto: "Pulpa Tamarindo America x 250 gr (CAJAS 10 UDS)", uom: "Units" },
+      SALS008: { unidad: "Tachos", contenido: 15, producto: "SALSA LISA DE FRESA", uom: "kg" },
+      PTEXP019: { unidad: "Cajas", contenido: 10, producto: "Pulpa Lulo America x 250 gr (CAJAS 10 UDS)", uom: "Units" },
+      SALS009: { unidad: "Tachos", contenido: 15, producto: "SALSA DE ARANDANO", uom: "kg" },
+      SALS006: { unidad: "Tachos", contenido: 15, producto: "SALSA DE FRESA EDULCORADA 15 KG", uom: "kg" },
+      FRUTP005: { unidad: "Tachos", contenido: 16, producto: "FRESA PICADA 16 KG", uom: "kg" },
+      PTEXP009: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PINEAPPLE PULP 12 X 14 OZ", uom: "Caja de 12" },
+      PTEXP021: { unidad: "Cajas", contenido: 12, producto: "Tomate Arbol Congelado América x 500gr (Cajas de 12 uds)", uom: "Units" },
+      PULP004: { unidad: "Tachos", contenido: 18, producto: "PULPA DE MORA CON PEPAS 18 KG", uom: "kg" },
+      PULP024: { unidad: "Fundas", contenido: 1, producto: "PULPA DE LIMON 150 g", uom: "Units" },
+      PULP001: { unidad: "Tachos", contenido: 20, producto: "COCO RALLADO 20 KG", uom: "kg" },
+      PTEXP013: { unidad: "Cajas", contenido: 10, producto: "Pulpa Tomate de Árbol America x 250 gr (CAJAS 10 UDS)", uom: "Units" },
+      TOPP009: { unidad: "Cajas", contenido: 8, producto: "TOPPING DE DURAZNO 8 KG", uom: "kg" },
+      PTEXP008: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PAPAYA PULP 12 X 14 OZ", uom: "Caja de 12" },
+      PTEXP001: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "MANGO PULP 12 X 14 OZ", uom: "Caja de 12" },
+      PTEXP022: { unidad: "Cajas", contenido: 12, producto: "Lulo Entero Congelado América x 500gr (Cajas de 12 uds)", uom: "Units" },
+      SW001: { unidad: "Tachos", contenido: 20, producto: "SWIRL DE MORA 20 KG", uom: "kg" },
+      PULP005: { unidad: "Tachos", contenido: 16, producto: "PULPA DE NARANJILLA 16 KG", uom: "kg" },
+      PTEXP006: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "TAMARILLO PULP 12 X 14 OZ", uom: "Caja de 12" },
+      PTEXP005: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "BLACKBERRY PULP 12 X 14 OZ", uom: "Caja de 12" },
+      PTEXP007: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PASSION FRUIT PULP 12 X 14 OZ", uom: "Caja de 12" },
+      PTEXP016: { unidad: "Cajas", contenido: 10, producto: "Pulpa Mora America x 250 gr (CAJAS 10 UDS)", uom: "Units" },
+      PULP009: { unidad: "Tachos", contenido: 16, producto: "PULPA DE PAPAYA 16 KG", uom: "kg" },
+      PULP010: { unidad: "Tachos", contenido: 10, producto: "PULPA DE MARACUYA 10 KG", uom: "kg" },
+      PULP012: { unidad: "Tachos", contenido: 16, producto: "PULPA DE TOMATE DE ARBOL 16 KG", uom: "kg" },
+      PULP016: { unidad: "Tachos", contenido: 16, producto: "PULPA DE FRESA 16 KG", uom: "kg" },
+      PULP017: { unidad: "Tachos", contenido: 16, producto: "PULPA DE MORA 16 KG", uom: "kg" },
+      SALS005: { unidad: "Tachos", contenido: 15, producto: "SALSA DE DURAZNO EDULCORADA 15 KG", uom: "kg" },
+      PTEXP010: { unidad: "Cajas", contenido: 1, porCaja: 8, producto: "WHOLE FROZEN TAMARILLO 8 X 14 OZ", uom: "Caja de 8" },
+      PULP014: { unidad: "Tachos", contenido: 16, producto: "PULPA DE PIÑA 16 KG", uom: "kg" },
+      PULP026: { unidad: "Tachos", contenido: 16, producto: "PULPA DE PIÑA 16 KG CONGELADA", uom: "kg" },
+      PTEXP025: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PULPA DE MORA 250 G X 12 U", uom: "Caja de 12" },
+      PTEXP026: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PULPA DE GUAYABA 250 G X 12 U", uom: "Caja de 12" },
+      PTEXP031: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PULPA DE TOMATE DE ARBOL 250 G X 12 U", uom: "Caja de 12" },
+      PULP018: { unidad: "Tachos", contenido: 20, producto: "PULPA DE NARANJILLA 20 KG", uom: "kg" },
+      PULP027: { unidad: "Tachos", contenido: 16, producto: "PULPA DE TAMARINDO 16 KG", uom: "kg" },
+      SALS004: { unidad: "Tachos", contenido: 15, producto: "SALSA DE MORA EDULCORADA 15 KG", uom: "kg" },
+      TOPP006: { unidad: "Cajas", contenido: 6, producto: "TOPPING DE COLADA MORADA 6 KG", uom: "kg" },
+      PTEXP024: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "STRAWBERRY PULP 12 X 14 OZ", uom: "Caja de 12" },
+      PTEXP029: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PULPA DE GUANABANA 250 G X 12 U", uom: "Caja de 12" },
+      PTEXP030: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PULPA DE PIÑA CONGELADA 250 G X 12 U", uom: "Caja de 12" },
+      PTEXP032: { unidad: "Cajas", contenido: 1, porCaja: 8, producto: "MORA ENTERA 397 G X 8 U", uom: "Caja de 8" },
+      PTEXP028: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PULPA DE PAPAYA 250 G X 12 U", uom: "Caja de 12" },
+      PTEXP033: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PINEAPPLE PULP EVOKE 12 x 250 G", uom: "Caja de 12" },
+      PTEXP034: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "PASSION FRUIT PULP EVOKE 12 x 250 G", uom: "Caja de 12" },
+      PTEXP035: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "MANGO PULP EVOKE 12 x 250 G", uom: "Caja de 12" },
+      PTEXP036: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "STRAWBERRY WHOLE IQF EVOKE 12 x 250 G", uom: "Caja de 12" },
+      PTEXP037: { unidad: "Cajas", contenido: 1, porCaja: 10, producto: "PINEAPPLE IQF EVOKE 10 x 250 G", uom: "Caja de 10" },
+      PTEXP038: { unidad: "Cajas", contenido: 1, porCaja: 10, producto: "PEACH IQF EVOKE 10 x 250 G", uom: "Caja de 10" },
+      PTEXP039: { unidad: "Cajas", contenido: 1, porCaja: 4, producto: "STRAWBERRY WHOLE IQF EVOKE 4 x 2,5 KG", uom: "Caja de 4" },
+      PTEXP040: { unidad: "Cajas", contenido: 1, porCaja: 4, producto: "PINEAPPLE IQF EVOKE 4 x 2,5 KG", uom: "Caja de 4" },
+      PTEXP041: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "MAMA TERE MORA ENTERA (FZ) 12/16 OZ (454G)", uom: "Caja de 12" },
+      PTEXP042: { unidad: "Cajas", contenido: 1, porCaja: 12, producto: "MAMA TERE PULPA MORA (FZ) 12/14 OZ (397G)", uom: "Caja de 12" },
+      PULP013: { unidad: "Tachos", contenido: 18, producto: "PULPA DE MORA 18 KG", uom: "kg" },
+    },
+    // Inspección del transporte (mismo orden que el formato impreso).
+    //   ok = Conforme / No conforme / N/A · temp = °C · texto = n.º de documento
+    inspeccion: [
+      { k: "exterior", t: "Camión limpio en el exterior", tipo: "ok" },
+      { k: "furgon", t: "Camión limpio del furgón", tipo: "ok" },
+      { k: "estado", t: "Furgón en buen estado (piso - paredes - techo)", tipo: "ok" },
+      { k: "contaminantes", t: "Ausencia de contaminantes físicos", tipo: "ok" },
+      { k: "plagas", t: "Ausencia de indicios o presencia de plagas", tipo: "ok" },
+      { k: "olores", t: "Ausencia de olores extraños", tipo: "ok" },
+      { k: "uniforme", t: "Personal uniformado correctamente", tipo: "ok" },
+      { k: "termoking", t: "Funcionamiento del Thermo King", tipo: "ok" },
+      { k: "termometros", t: "Funcionamiento de termómetros", tipo: "ok" },
+      { k: "tempInicial", t: "Temperatura inicial del camión", tipo: "temp" },
+      { k: "tempFinal", t: "Temperatura al final del estibaje", tipo: "temp" },
+      { k: "factura", t: "Entrega de factura N°", tipo: "texto" },
+      { k: "guia", t: "Entrega de guía de remisión N°", tipo: "texto" },
+      { k: "sellos", t: "Sellos N°", tipo: "texto" },
+      { k: "llanta", t: "Llanta de emergencia y herramientas", tipo: "ok" },
+      { k: "extintor", t: "Extintor de incendios", tipo: "ok" },
+      { k: "botiquin", t: "Botiquín primeros auxilios", tipo: "ok" },
+    ],
+    // Pedidos más viejos que esto sin check packing se muestran aparte.
+    diasAnteriores: 15,
+  },
+
   // Hub Averías (otra app, integrada en el módulo "averias").
   averias: { url: "https://hub-averias.mttohealthy.workers.dev/" },
 
   accesos: {
-    "bodega2@healthyfood.com.ec": ["bodega", "temp", "averias"],
+    "bodega2@healthyfood.com.ec": ["bodega", "temp", "averias", "despacho"],
     "compras@healthyfood.com.ec": ["compras"],
     "calidad@healthyfood.com.ec": ["calidad", "planta", "equipos", "pesos", "averias", "r04", "r05"],
     "calidad2@healthyfood.com.ec": ["calidad", "planta", "equipos", "pesos", "averias", "r04", "r05", "turno"],
