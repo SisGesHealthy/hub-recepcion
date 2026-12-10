@@ -148,6 +148,21 @@ export const CONFIG = {
   // puede leer la lista de opciones de SharePoint; la vigente se lee de ahí).
   frutasCompras: ["ARANDANO-MP00034", "COCO-MP00005", "COCO BLANQUEADO-COCO418", "DURAZNO-MP00160", "DURAZNO GRADO 8-MP00213", "FRAMBUESA-MP00006", "FRUTILLA-MP00007", "FRUTILLA DESPITONADA PARA PICAR-MP00221", "FRUTILLA DESPITONADA PARA TOPPING-MP00154", "GUANABANA-MP00008", "GUAYABA-MP00003", "LIMÓN MEYER - MP00030", "LULO ENTERO-MP00243", "MANGO-MP00232", "MARACUYA-MP00014", "MARACUYA EN PEPAS EXTERNA - MP00245", "MORA CATEGORIA 1-MP00242", "MORA DE CASTILLA-MP00016", "MORA DESPITONADA-MORA551", "MORA TIPO B-MP00036", "MORTIÑO - MP00238", "MOTA GUANÁBANA-MP00028", "NARANJILLA-MP00019", "NARANJILLA DE JUGO-MP00212", "PAPAYA-MP00020", "PIÑA-MP00022", "PIÑA PELADA - MP00023", "TAMARINDO-MP00027", "TOMATE DE ARBOL-MP00012", "TOMATE DE ÁRBOL 4CM-MP00241"],
 
+  // Reporte de cambio de turno (módulo "turno", lo envía Calidad a un canal de
+  // Teams). Turno 1 termina a las 14:30; el turno 2 termina en teoría a las
+  // 22:30 pero a veces se alarga, por eso el envío es MANUAL y el turno 2 va
+  // hasta el momento de enviar (como máximo hasta inicioDia del día siguiente).
+  // El enlace del webhook NO va aquí (el código es público): se pega en
+  // Configuración y se guarda en configuracion.json (clave reporteTurno.webhook).
+  reporteTurno: {
+    inicioDia: "05:00", // antes de esta hora todavía es el turno 2 del día anterior
+    finTurno1: "14:30",
+    finTurno2: "22:30", // referencia (el turno 2 se corta al enviar)
+    webhook: "",
+    canal: "Cambio de turno",
+    ubicacion: "CÁMARA", // ubicación por defecto del producto liberado
+  },
+
   // Hub Averías (otra app, integrada en el módulo "averias").
   averias: { url: "https://hub-averias.mttohealthy.workers.dev/" },
 
@@ -155,7 +170,7 @@ export const CONFIG = {
     "bodega2@healthyfood.com.ec": ["bodega", "temp", "averias"],
     "compras@healthyfood.com.ec": ["compras"],
     "calidad@healthyfood.com.ec": ["calidad", "planta", "equipos", "pesos", "averias", "r04", "r05"],
-    "calidad2@healthyfood.com.ec": ["calidad", "planta", "equipos", "pesos", "averias", "r04", "r05"],
+    "calidad2@healthyfood.com.ec": ["calidad", "planta", "equipos", "pesos", "averias", "r04", "r05", "turno"],
     // "config" = administrador: configuración y parámetros de peso
     "sistemasdegestion@healthyfood.com.ec": ["bodega", "calidad", "planta", "pesos", "config"],
   },

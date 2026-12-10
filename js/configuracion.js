@@ -12,7 +12,7 @@ import { el, clear } from "./dom.js";
 import * as st from "./store.js";
 import { toast, confirmar, aNumero } from "./ui.js";
 
-const NOMBRES = { compras: "Compras", bodega: "Bodega", calidad: "Calidad (MP)", planta: "Calidad - Planta", equipos: "Liberación de equipos", pesos: "Control de pesos", temp: "Temperaturas", averias: "Averías", config: "Configuración", r04: "Registro R04 (ver)", r05: "Registro R05 (ver)" };
+const NOMBRES = { compras: "Compras", bodega: "Bodega", calidad: "Calidad (MP)", planta: "Calidad - Planta", equipos: "Liberación de equipos", pesos: "Control de pesos", temp: "Temperaturas", averias: "Averías", config: "Configuración", r04: "Registro R04 (ver)", r05: "Registro R05 (ver)", turno: "Reporte de turno" };
 
 export async function render(vista) {
   await st.cargarConfig({ esperar: true });
@@ -75,6 +75,13 @@ export async function render(vista) {
   const aprobRecepcion = lista(CONFIG.aprobadores?.recepcion || []);
   const aprobCompras = lista(CONFIG.aprobadores?.compras || []);
   const eliminadores = lista(CONFIG.eliminadores || []);
+
+  // ---- reporte de cambio de turno: canal de Teams ----
+  // El enlace del webhook da permiso para publicar en el canal: vive solo en
+  // configuracion.json (SharePoint), nunca en el código público de GitHub.
+  const rt = CONFIG.reporteTurno || {};
+  const inWebhook = el("input", { type: "url", value: rt.webhook || "", placeholder: "https://…powerplatform.com/…/invoke?…", class: "in-correo", autocomplete: "off" });
+  const inCanal = el("input", { type: "text", value: rt.canal || "", class: "in-correo" });
 
   // ---- contenedores (Temperaturas) ----
   const conts = CONFIG.contenedores.map((c) => ({ ...c }));
@@ -220,11 +227,13 @@ export async function render(vista) {
     }).sort((p, q) => p[0] - q[0]);
     for (let k = 1; k < tramos.length; k++) if (tramos[k][0] < tramos[k - 1][1]) return toast(`Turnos: el horario de ${tramos[k][2]} se cruza con el de ${tramos[k - 1][2]}`, "err");
     if (conts.some((c) => !c.nombre)) return toast("Hay un contenedor sin nombre", "err");
+    const webhook = inWebhook.value.trim();
+    if (webhook && !/^https:\/\/\S+$/i.test(webhook)) return toast("Reporte de turno: el enlace del webhook debe empezar con https://", "err");
     if (conts.some((c) => c.min != null && c.max != null && c.min > c.max)) return toast("En un contenedor el mínimo es mayor que el máximo", "err");
     const accesos = { [CONFIG.administrador]: [...st.MODULOS], ...Object.fromEntries(cuentas.map((f) => [f.correo, st.MODULOS.filter((m) => f.mods.has(m))])) };
     btn.disabled = true;
     try {
-      await st.guardarConfig({ accesos, responsablesPlanta: r, bodegueros: b, inicialesHistoricas: CONFIG.inicialesHistoricas, contenedores: conts, turnosTemperatura: ts.map((x) => x.inicio).sort(), ventanasTemperatura: Object.fromEntries(ts.map((x) => [x.inicio, x.fin])), aprobadores: { ...CONFIG.aprobadores, planta: ap, calidad: acal, recepcion: arec, compras: acom }, cuentasCalidad: cc, eliminadores: elim });
+      await st.guardarConfig({ accesos, responsablesPlanta: r, bodegueros: b, inicialesHistoricas: CONFIG.inicialesHistoricas, contenedores: conts, turnosTemperatura: ts.map((x) => x.inicio).sort(), ventanasTemperatura: Object.fromEntries(ts.map((x) => [x.inicio, x.fin])), aprobadores: { ...CONFIG.aprobadores, planta: ap, calidad: acal, recepcion: arec, compras: acom }, cuentasCalidad: cc, eliminadores: elim, reporteTurno: { webhook, canal: inCanal.value.trim() || "Cambio de turno" } });
       toast("Configuración guardada: cada equipo la toma al volver a abrir la app");
     } catch (e) {
       toast("No se pudo guardar en SharePoint: " + e.message, "err");
@@ -273,6 +282,12 @@ export async function render(vista) {
       el("p", { class: "nota" }, "Bodega solo puede registrar un turno entre su inicio y su «hasta». Fuera de esos horarios la pantalla no deja registrar. Si el «hasta» es menor que el inicio, el horario pasa la medianoche (ej. 22:00 → 00:30)."),
       el("div", { class: "reporte-wrap" }, tTurnos),
       el("div", { class: "fila-botones izq" }, agregarTurno),
+    ]),
+    el("section", { class: "card config" }, [
+      el("h2", {}, "Reporte de cambio de turno"),
+      el("p", { class: "nota" }, "Enlace del flujo de Teams «Enviar alertas de webhook a un canal» (en el canal: ··· → Flujos de trabajo → Copiar vínculo de webhook). Quien tiene este enlace puede publicar en el canal: no lo compartas. Se guarda solo en SharePoint. Qué cuentas ven el botón «📋 Reporte de turno» se marca arriba, en la columna «Reporte de turno»."),
+      el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Enlace del webhook"), inWebhook]),
+      el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Nombre del canal (solo para mostrarlo)"), inCanal]),
     ]),
     btn
   );

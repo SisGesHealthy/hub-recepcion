@@ -114,9 +114,12 @@ function pintarBarra() {
   const chip = el("button", { class: "sync-chip", onclick: () => detalleSync() });
   // Acceso rápido a los registros M.ASC.02R04 / R05 (solo consulta).
   const verRegistros = puedeVerRegistros(u) ? el("a", { class: "btn btn-sec btn-mini barra-registros", href: "#/registros/r04", title: "Registros M.ASC.02R04 y R05 (consulta)" }, "📊 Registros") : null;
+  // Reporte de cambio de turno (módulo "turno": por defecto solo calidad2).
+  const verTurno = u.accesos.includes("turno") ? el("a", { class: "btn btn-sec btn-mini barra-registros", href: "#/turno", title: "Enviar el reporte de cambio de turno al canal de Teams" }, ["📋", el("span", { class: "txt-ancho" }, " Reporte de turno")]) : null;
   barra.append(
     el("a", { href: "#/", class: "barra-marca" }, [el("img", { src: "icons/logo.png", alt: "" }), el("span", {}, "Recepción y Liberación")]),
     el("div", { class: "barra-der" }, [
+      verTurno,
       verRegistros,
       chip,
       CONFIG.useMock
@@ -206,6 +209,7 @@ async function rutear() {
   else if (seccion === "temp") (await import("./temperaturas.js")).render(vista, resto);
   else if (seccion === "compras") (await import("./compras.js")).render(vista, resto);
   else if (seccion === "averias") (await import("./averias.js")).render(vista);
+  else if (seccion === "turno") (await import("./turno.js")).render(vista, resto);
 }
 
 function inicio(u) {

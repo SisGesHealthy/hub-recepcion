@@ -32,7 +32,7 @@ export function getApi() {
 
 // ---------------- usuario y accesos ----------------
 
-export const MODULOS = ["compras", "bodega", "calidad", "planta", "equipos", "pesos", "temp", "averias", "config", "r04", "r05"];
+export const MODULOS = ["compras", "bodega", "calidad", "planta", "equipos", "pesos", "temp", "averias", "config", "r04", "r05", "turno"];
 const accesosDe = (c) => (c === CONFIG.administrador ? [...MODULOS] : CONFIG.accesos[c] || []);
 
 export function setUsuario(nombre, correo) {
@@ -1992,6 +1992,8 @@ function aplicarConfig(cfg) {
         if (!(cfg.accesosVersion >= 4) && ["calidad", "planta", "config"].some((m) => mods.includes(m))) mods = [...new Set([...mods, "r04", "r05"])];
         // v5: Liberación de equipos para quienes tienen Calidad - Planta.
         if (!(cfg.accesosVersion >= 5) && mods.includes("planta") && !mods.includes("equipos")) mods = [...mods, "equipos"];
+        // v6: Reporte de cambio de turno solo para calidad2 (lo envía la analista de Calidad).
+        if (!(cfg.accesosVersion >= 6) && k.trim().toLowerCase() === "calidad2@healthyfood.com.ec" && !mods.includes("turno")) mods = [...mods, "turno"];
         return [k.trim().toLowerCase(), mods];
       })
     );
@@ -2008,6 +2010,9 @@ function aplicarConfig(cfg) {
   if (Array.isArray(cfg?.eliminadores)) CONFIG.eliminadores = cfg.eliminadores;
   if (cfg?.inicialesHistoricas) CONFIG.inicialesHistoricas = { ...CONFIG.inicialesHistoricas, ...cfg.inicialesHistoricas };
   // Equipos agregados con "Otro" en Liberación de equipos: [{ area, nombre }].
+  // Reporte de cambio de turno: el enlace del webhook del canal de Teams vive SOLO aquí
+  // (configuracion.json en SharePoint), nunca en el código publicado en GitHub.
+  if (cfg?.reporteTurno) CONFIG.reporteTurno = { ...CONFIG.reporteTurno, ...cfg.reporteTurno };
   if (Array.isArray(cfg?.limpiezaEquiposExtra)) CONFIG.limpieza.extra = cfg.limpiezaEquiposExtra.filter((e) => e?.area && e?.nombre);
 }
 
@@ -2084,11 +2089,17 @@ export async function guardarConfig(cfg) {
   const { carpeta, nombre } = CONFIG.archivoConfig;
   // Los equipos agregados con "Otro" (Liberación de equipos) los escribe Calidad
   // en el mismo archivo: se conservan los del archivo actual, no los de la pantalla.
-  let extra = (await kv.get("cache:config"))?.limpiezaEquiposExtra;
+  const previo = (await kv.get("cache:config")) || {};
+  let extra = previo.limpiezaEquiposExtra;
+  let reporteTurno = previo.reporteTurno;
   try {
-    extra = JSON.parse(await api.leerTexto(`${carpeta}/${nombre}`)).limpiezaEquiposExtra ?? extra;
+    const actual = JSON.parse(await api.leerTexto(`${carpeta}/${nombre}`));
+    extra = actual.limpiezaEquiposExtra ?? extra;
+    reporteTurno = actual.reporteTurno ?? reporteTurno;
   } catch {}
-  const datos = { ...cfg, ...(extra ? { limpiezaEquiposExtra: extra } : {}), accesosVersion: 5, actualizado: new Date().toISOString(), por: usuario?.correo || "" };
+  // El canal del reporte de turno se conserva si la pantalla no lo manda.
+  if (cfg.reporteTurno) reporteTurno = cfg.reporteTurno;
+  const datos = { ...cfg, ...(extra ? { limpiezaEquiposExtra: extra } : {}), ...(reporteTurno ? { reporteTurno } : {}), accesosVersion: 6, actualizado: new Date().toISOString(), por: usuario?.correo || "" };
   await api.escribirArchivo(carpeta, nombre, JSON.stringify(datos, null, 2));
   await kv.set("cache:config", datos);
   await cargarConfig();
@@ -2187,7 +2198,7 @@ export async function reporteLiberaciones(desde, hasta) {
     const alerta = cad ? (new Date(cad) < new Date(hoy.getTime() - 30 * 86400000) ? "ALERTA" : "PRODUCTO DENTRO DE VU") : "";
     const nl = noLib.get(r) || {};
     const cnt = (k) => N(nl[k] || null);
-    return [
+    const fila = [
       N(i + 1), S(""), S(""), S(prod?.Title || ofDelLote(lote)?.codigo || ""), S(prod?.field_1 || (ofDelLote(lote) ? `${ofDelLote(lote).producto} (sin catálogo)` : "")), S(prod?.field_2 || ""), S(r.Title),
       S(etiquetaParada(r, ex(r, "numRep"), diaDe(r), ex(r, "numEncime"))), D(lote?.field_2), D(cad), S(alerta), S(nombreResponsable(r.field_9)),
       N(r.field_2), N(r.field_3), N(r.field_4), N(r.field_8 != null ? Math.round(r.field_8 * 100) / 100 : null), N(r.field_6), N(r.field_5), N(r.field_7),
@@ -2197,6 +2208,14 @@ export async function reporteLiberaciones(desde, hasta) {
       S(ex(r, "pproDesinf")), S(ex(r, "pproFiltrado")), S(ex(r, "pcc1")), S(ex(r, "pcc2")),
       S(ex(r, "liberacion")), S(ex(r, "incidente")), S(ex(r, "correcciones")), S(r.Observaciones), D(r.Fecha_produccion),
     ];
+    // Datos de apoyo (no son columnas del Excel): para el reporte de cambio de turno.
+    fila.meta = {
+      id: r.ID, creado: r.Created, cod: prod?.Title || ofDelLote(lote)?.codigo || "", nombre: prod?.field_1 || ofDelLote(lote)?.producto || "", cliente: prod?.field_2 || "",
+      lote: r.Title, fechaProd: diaISO(r.Fecha_produccion), etiqueta: etiquetaParada(r, ex(r, "numRep"), diaDe(r), ex(r, "numEncime")), correccion: !!r.Repeticion,
+      brix: r.field_2, ph: r.field_3, acidez: r.field_4, ev: evaluarRango(prod, { brix: r.field_2, ph: r.field_3, acidez: r.field_4 }),
+      pcc1: ex(r, "pcc1"), pcc2: ex(r, "pcc2"), liberacion: ex(r, "liberacion"), incidente: ex(r, "incidente"), responsable: nombreResponsable(r.field_9),
+    };
+    return fila;
   });
 }
 
