@@ -11,6 +11,7 @@ import { vacio } from "./ui.js";
 const C = CONFIG.cumplimiento;
 const pct = (x) => (x === null || x === undefined ? "—" : `${(x * 100).toLocaleString("es-EC", { maximumFractionDigits: 1 })} %`);
 const hora = (ms) => new Date(ms).toLocaleTimeString("es-EC", { timeZone: "America/Guayaquil", hour: "2-digit", minute: "2-digit", hour12: false });
+const punto = (banda) => el("span", { class: `cump-punto ${banda}`, role: "img", "aria-label": { verde: "verde", ambar: "amarillo", rojo: "rojo" }[banda] });
 const fechaHora = (iso) => `${st.fmtDia(st.diaISO(iso))} ${hora(new Date(iso).getTime())}`;
 
 export async function render(vista) {
@@ -20,7 +21,12 @@ export async function render(vista) {
     el("div", { class: "cab" }, [
       el("div", {}, [
         el("h1", { class: "titulo" }, "Cumplimiento de proveedores"),
-        el("p", { class: "sub" }, `KR CM-04 · a tiempo (hasta ${C.toleranciaMin} min después de la hora programada) y completo (${Math.round(C.cantidadMin * 100)} % o más de lo programado) · meta ${pct(C.meta)}`),
+        el("p", { class: "sub" }, `KR CM-04 · cumple si llega a tiempo (hasta ${C.toleranciaMin / 60} h después de la hora programada) y completa (${Math.round(C.cantidadMin * 100)} % o más de lo programado) · meta ${pct(C.meta)}`),
+        el("p", { class: "nota cump-leyenda" }, [
+          "Hora: ", punto("verde"), ` hasta ${C.verdeMin} min · `, punto("ambar"), ` ${C.verdeMin} min a ${C.toleranciaMin / 60} h (cumple con holgura) · `, punto("rojo"), ` más de ${C.toleranciaMin / 60} h (no cumple)`,
+          el("br"),
+          "Cantidad: ", punto("verde"), ` ${Math.round(C.cantidadMin * 100)}–${Math.round(C.cantidadVerdeMax * 100)} % · `, punto("ambar"), ` más de ${Math.round(C.cantidadVerdeMax * 100)} % (de más, no penaliza) · `, punto("rojo"), ` menos de ${Math.round(C.cantidadMin * 100)} % (no cumple)`,
+        ]),
       ]),
       el("div", { class: "cab-botones" }, [
         el("a", { class: "btn btn-sec", href: "#/compras" }, "← Órdenes de recepción"),
@@ -155,12 +161,13 @@ export async function render(vista) {
       if (f.estado === "manual") return el("span", { class: "estado estado-ambar", title: `Fila ${f.id} cargada a mano (${f.periodo}: ${f.valor}); la app no la reemplaza` }, "Fila manual");
       return el("span", { class: "estado estado-verde" }, "✓ Enviado");
     };
-    const thead = el("tr", {}, ["Semana", "Órdenes", "Cumplen", "%", "% kg", "Tarde", "Incompletas", "No llegó", "Rechazadas", "Pendientes", "Seguimiento"].map((t) => el("th", {}, t)));
+    const thead = el("tr", {}, ["Semana", "Órdenes", "Cumplen", "Con holgura", "%", "% kg", "Tarde", "Incompletas", "No llegó", "Rechazadas", "Pendientes", "Seguimiento"].map((t) => el("th", {}, t)));
     const filas = [...semanas].reverse().map((s) =>
       el("tr", { class: `fila-click ${s.lunes === sel ? "fila-sel" : ""}`, onclick: () => ((sel = s.lunes), pintar()) }, [
         el("td", {}, [el("b", {}, s.etiqueta), el("small", { class: "nota-celda" }, ` ${st.fmtDia(s.lunes).slice(0, 5)}–${st.fmtDia(s.domingo).slice(0, 5)}`)]),
         el("td", {}, String(s.n)),
         el("td", {}, String(s.ok)),
+        el("td", {}, String(s.holgura)),
         el("td", {}, el("b", {}, pct(s.pct))),
         el("td", {}, pct(s.pctKg)),
         el("td", {}, String(s.tarde)),
@@ -174,7 +181,7 @@ export async function render(vista) {
     return el("div", { class: "cump-tarjeta" }, [
       el("h3", { class: "grupo" }, "Por semana (lunes a domingo, fecha programada)"),
       el("div", { class: "tabla-scroll-x" }, el("table", { class: "doc-tabla" }, [el("thead", {}, thead), el("tbody", {}, filas)])),
-      el("p", { class: "nota" }, "Tarde e incompleta pueden darse en la misma orden. Pendientes = por llegar o con recepción sin cerrar en Bodega: no cuentan hasta cerrarse."),
+      el("p", { class: "nota" }, `Con holgura = cumplen, pero llegaron entre ${C.verdeMin} min y ${C.toleranciaMin / 60} h tarde. Tarde e incompleta pueden darse en la misma orden. Pendientes = por llegar o con recepción sin cerrar en Bodega: no cuentan hasta cerrarse.`),
     ]);
   }
 
@@ -222,8 +229,8 @@ export async function render(vista) {
           el("td", {}, e.proveedor),
           el("td", {}, (e.orden.Fruta || "").replace(/-MP\d+$/, "")),
           el("td", {}, `${st.fmtKg(e.prog)} kg`),
-          el("td", {}, e.neto ? `${st.fmtKg(e.neto)} kg (${e.pct !== null ? Math.round(e.pct * 100) : "—"} %)` : "—"),
-          el("td", {}, e.llegada ? `${hora(e.llegada)} (${e.minTarde > 0 ? "+" : ""}${e.minTarde} min)` : "—"),
+          el("td", {}, e.neto ? [e.bandaQ ? punto(e.bandaQ) : null, ` ${st.fmtKg(e.neto)} kg (${e.pct !== null ? Math.round(e.pct * 100) : "—"} %)`] : "—"),
+          el("td", {}, e.llegada ? [e.bandaT ? punto(e.bandaT) : null, ` ${hora(e.llegada)} (${e.minTarde > 0 ? "+" : ""}${e.minTarde} min)`] : "—"),
           el("td", {}, chip(e)),
           el("td", {}, e.motivos.join(" · ")),
         ]))),

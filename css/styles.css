@@ -778,3 +778,8 @@ a.control-fila { color: inherit; text-decoration: none; }
 .nota-celda { color: var(--dim); }
 .fila-col { flex-direction: column; align-items: stretch; }
 .cump-tarjeta .doc-tabla th, .cump-tarjeta .doc-tabla td { white-space: nowrap; }
+.cump-punto { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
+.cump-punto.verde { background: var(--verde); }
+.cump-punto.ambar { background: #e0a020; }
+.cump-punto.rojo { background: var(--rojo); }
+.cump-leyenda { line-height: 1.8; }

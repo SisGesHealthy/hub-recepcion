@@ -378,26 +378,32 @@ export async function cumplimientoProveedores(desde = CONFIG.cumplimiento.desde,
     if (!fin.length || R.some((r) => r.Estado !== "Finalizada")) return { ...ev, estado: "pendiente", motivos: [dia < hoy ? "Recepción sin cerrar en Bodega" : "En recepción"], sinCerrar: dia < hoy };
     const tarde = minTarde > c.toleranciaMin;
     const incompleta = !(prog > 0 && neto >= c.cantidadMin * prog);
+    const bandaT = tarde ? "rojo" : minTarde > c.verdeMin ? "ambar" : "verde";
+    const bandaQ = incompleta ? "rojo" : neto > c.cantidadVerdeMax * prog ? "ambar" : "verde";
     const motivos = [];
     if (tarde) motivos.push(`Llegó ${fmtMin(minTarde)} tarde`);
+    else if (bandaT === "ambar") motivos.push(`Llegó ${fmtMin(minTarde)} tarde (dentro de la holgura)`);
     if (incompleta) motivos.push(`Entregó ${prog ? Math.round((neto / prog) * 100) : 0} % (faltaron ${fmtKg(prog - neto)} kg)`);
-    return { ...ev, estado: tarde || incompleta ? "falla" : "cumple", motivos, tarde, incompleta };
+    else if (bandaQ === "ambar") motivos.push(`Trajo ${Math.round((neto / prog) * 100)} % (de más, no penaliza)`);
+    const estado = tarde || incompleta ? "falla" : "cumple";
+    return { ...ev, estado, motivos, tarde, incompleta, bandaT, bandaQ, holgura: estado === "cumple" && bandaT === "ambar" };
   });
 }
-const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m} min`);
+const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${String(m % 60).padStart(2, "0")}` : ""}` : `${m} min`);
 
 // Resumen por semana ISO (lunes a domingo, fecha programada en hora de Ecuador).
 export function semanasCumplimiento(evals) {
   const hoy = hoyISO();
   const por = new Map();
   for (const e of evals) {
-    const s = por.get(e.semana) || { lunes: e.semana, domingo: sumarDias(e.semana, 6), ...semanaISO(e.semana), n: 0, ok: 0, kg: 0, kgOk: 0, tarde: 0, incompleta: 0, noLlego: 0, rechazada: 0, pendientes: 0, sinCerrar: 0, excluidas: 0 };
+    const s = por.get(e.semana) || { lunes: e.semana, domingo: sumarDias(e.semana, 6), ...semanaISO(e.semana), n: 0, ok: 0, holgura: 0, kg: 0, kgOk: 0, tarde: 0, incompleta: 0, noLlego: 0, rechazada: 0, pendientes: 0, sinCerrar: 0, excluidas: 0 };
     if (e.estado === "excluida") s.excluidas++;
     else if (e.estado === "pendiente") (s.pendientes++, e.sinCerrar && s.sinCerrar++);
     else {
       s.n++;
       s.kg += e.prog;
       if (e.estado === "cumple") (s.ok++, (s.kgOk += e.prog));
+      if (e.holgura) s.holgura++;
       if (e.tarde) s.tarde++;
       if (e.incompleta) s.incompleta++;
       if (e.noLlego) s.noLlego++;
@@ -423,7 +429,7 @@ const pctTxt = (x) => (x === null ? "—" : `${(x * 100).toLocaleString("es-EC",
 export function comentarioSemana(s) {
   const c = CONFIG.cumplimiento;
   const fallas = [
-    s.tarde && `${s.tarde} tarde (más de ${c.toleranciaMin} min)`,
+    s.tarde && `${s.tarde} tarde (más de ${fmtMin(c.toleranciaMin)})`,
     s.incompleta && `${s.incompleta} incompletas (menos del ${Math.round(c.cantidadMin * 100)} %)`,
     s.noLlego && `${s.noLlego} no llegaron`,
     s.rechazada && `${s.rechazada} rechazadas por Calidad`,
@@ -431,6 +437,7 @@ export function comentarioSemana(s) {
   return (
     `${s.etiqueta} (${fmtDia(s.lunes)}–${fmtDia(s.domingo)}): ${s.ok} de ${s.n} órdenes a tiempo y completas (${pctTxt(s.pct)}). ` +
     `Ponderado por kg programados: ${pctTxt(s.pctKg)}.` +
+    (s.holgura ? ` ${s.holgura} de las que cumplen llegaron con holgura (${fmtMin(c.verdeMin)} a ${fmtMin(c.toleranciaMin)} tarde).` : "") +
     (fallas.length ? ` Fallas: ${fallas.join(", ")}.` : "") +
     (s.sinCerrar ? ` ${s.sinCerrar} con recepción sin cerrar en Bodega (no cuentan).` : "") +
     ` ${c.marca}.`

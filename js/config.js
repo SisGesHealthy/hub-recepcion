@@ -238,8 +238,14 @@ export const CONFIG = {
   // Llegada = la primera marca entre Calidad (muestra) y Bodega (recepción).
   cumplimiento: {
     desde: "2026-11-02", // lunes de la semana ISO 45
-    toleranciaMin: 60, // minutos después de la hora programada
-    cantidadMin: 0.95, // neto recibido / programado
+    // Bandas (usuario, 2026-12-09): 🟢 hasta verdeMin · 🟡 hasta toleranciaMin
+    // (cumple con holgura) · 🔴 más tarde (no cumple). Llegar antes = verde.
+    verdeMin: 60,
+    toleranciaMin: 120, // minutos después de la hora programada
+    // Cantidad (neto / programado): 🟢 cantidadMin–cantidadVerdeMax · 🟡 más
+    // (traer de más no penaliza) · 🔴 menos de cantidadMin (no cumple).
+    cantidadMin: 0.95,
+    cantidadVerdeMax: 1.05,
     meta: 0.9,
     lineaBase: 0.84,
     // Fila del KR en «Catalogo OKR» (lookup de Seguimiento) y marca de las
