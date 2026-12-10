@@ -312,6 +312,203 @@ export async function ordenesCompras(desde, hasta) {
   });
 }
 
+// ---------------- KR CM-04: cumplimiento de proveedores ----------------
+// Cada orden no cancelada es un caso. Cumple si llegó a tiempo (hora de la
+// liberación de Calidad ≤ hora programada + tolerancia) Y completa (neto de sus
+// recepciones finalizadas ≥ cantidadMin × programado; traer de más NO penaliza)
+// Y no fue rechazada. La llegada es la liberación y no la recepción porque el
+// proveedor a veces espera a que Bodega tenga capacidad (usuario, 2026-12-09);
+// la recepción solo se usa si la orden no tiene liberación.
+// Cancelada con motivo «proveedor no entregó» = falla; otra cancelada no cuenta.
+export const MOTIVO_NO_ENTREGO = "[Cancelada: proveedor no entregó]";
+export const MOTIVO_HF = "[Cancelada: HF reprogramó o ya no la necesita]";
+
+export function lunesDe(d) {
+  const x = new Date(`${d}T12:00:00Z`);
+  x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7));
+  return x.toISOString().slice(0, 10);
+}
+// Semana ISO 8601 (la de jueves decide el año): "2026-S45".
+export function semanaISO(d) {
+  const x = new Date(`${lunesDe(d)}T12:00:00Z`);
+  x.setUTCDate(x.getUTCDate() + 3);
+  const anio = x.getUTCFullYear();
+  const num = 1 + Math.floor((x - Date.UTC(anio, 0, 1, 12)) / 864e5 / 7);
+  return { anio, num, etiqueta: `${anio}-S${String(num).padStart(2, "0")}` };
+}
+
+export async function cumplimientoProveedores(desde = CONFIG.cumplimiento.desde, hasta = hoyISO()) {
+  const c = CONFIG.cumplimiento;
+  const ini = new Date(diaASP(sumarDias(desde, -3)));
+  const [ordenes, recs, libs] = await Promise.all([
+    api.items("ordenes", {
+      where: [["FechaProgramada", "ge", new Date(diaASP(desde))], ["FechaProgramada", "lt", new Date(diaASP(sumarDias(hasta, 1)))]],
+      orderby: "FechaProgramada asc",
+      top: 5000,
+      select: ["ID", "Proveedor", "Fruta", "CantidadProgramada", "Unidad", "FechaProgramada", "Estado", "Estado_calidad", "OData__x0049_D2", "ObservacionesCompras"],
+    }),
+    api.items("recepciones", { where: [["HoraLlegada", "ge", ini]], top: 5000, select: ["ID", "ID_1", "TotalNeto", "HoraLlegada", "HoraCierre", "Estado"] }),
+    api.items("liberaciones", { where: [["Created", "ge", ini]], top: 5000, select: ["ID", "ID_1", "HoraLlegada", "Created", "Estado"] }),
+  ]);
+  const agrupar = (xs) => xs.reduce((m, x) => (m.get(x.ID_1)?.push(x) || m.set(x.ID_1, [x]), m), new Map());
+  const recPor = agrupar(recs);
+  const libPor = agrupar(libs);
+  const hoy = hoyISO();
+  return ordenes.map((o) => {
+    const idn = o.OData__x0049_D2;
+    const R = recPor.get(idn) || [];
+    const L = libPor.get(idn) || [];
+    const dia = diaISO(o.FechaProgramada);
+    const prog = Number(o.CantidadProgramada) || 0;
+    const deLib = L.map((l) => l.HoraLlegada || l.Created).filter(Boolean);
+    const marcas = (deLib.length ? deLib : R.map((r) => r.HoraLlegada).filter(Boolean)).map((x) => new Date(x).getTime());
+    const llegada = marcas.length ? Math.min(...marcas) : null;
+    const fin = R.filter((r) => r.Estado === "Finalizada");
+    const neto = fin.reduce((a, r) => a + (Number(r.TotalNeto) || 0), 0);
+    const minTarde = llegada !== null ? Math.round((llegada - new Date(o.FechaProgramada).getTime()) / 60000) : null;
+    const ev = { orden: o, idn, dia, semana: lunesDe(dia), proveedor: (o.Proveedor || "").trim().replace(/\s+/g, " "), prog, neto, llegada, minTarde, pct: prog ? neto / prog : null };
+    const obs = o.ObservacionesCompras || "";
+    if (o.Estado === "Cancelada") {
+      if (obs.includes(MOTIVO_NO_ENTREGO)) return { ...ev, estado: "falla", motivos: ["No entregó (cancelada)"], noLlego: true };
+      return { ...ev, estado: "excluida", motivos: ["Cancelada"] };
+    }
+    if ((o.Unidad || "KG").toUpperCase() !== "KG") return { ...ev, estado: "excluida", motivos: [`Unidad ${o.Unidad}`] };
+    if (o.Estado_calidad === "Rechazado" || L.some((l) => l.Estado === "Rechazado")) return { ...ev, estado: "falla", motivos: ["Rechazada por Calidad"], rechazada: true };
+    if (llegada === null) return dia < hoy ? { ...ev, estado: "falla", motivos: ["No llegó"], noLlego: true } : { ...ev, estado: "pendiente", motivos: ["Por llegar"] };
+    if (!fin.length || R.some((r) => r.Estado !== "Finalizada")) return { ...ev, estado: "pendiente", motivos: [dia < hoy ? "Recepción sin cerrar en Bodega" : "En recepción"], sinCerrar: dia < hoy };
+    const tarde = minTarde > c.toleranciaMin;
+    const incompleta = !(prog > 0 && neto >= c.cantidadMin * prog);
+    const motivos = [];
+    if (tarde) motivos.push(`Llegó ${fmtMin(minTarde)} tarde`);
+    if (incompleta) motivos.push(`Entregó ${prog ? Math.round((neto / prog) * 100) : 0} % (faltaron ${fmtKg(prog - neto)} kg)`);
+    return { ...ev, estado: tarde || incompleta ? "falla" : "cumple", motivos, tarde, incompleta };
+  });
+}
+const fmtMin = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m} min`);
+
+// Resumen por semana ISO (lunes a domingo, fecha programada en hora de Ecuador).
+export function semanasCumplimiento(evals) {
+  const hoy = hoyISO();
+  const por = new Map();
+  for (const e of evals) {
+    const s = por.get(e.semana) || { lunes: e.semana, domingo: sumarDias(e.semana, 6), ...semanaISO(e.semana), n: 0, ok: 0, kg: 0, kgOk: 0, tarde: 0, incompleta: 0, noLlego: 0, rechazada: 0, pendientes: 0, sinCerrar: 0, excluidas: 0 };
+    if (e.estado === "excluida") s.excluidas++;
+    else if (e.estado === "pendiente") (s.pendientes++, e.sinCerrar && s.sinCerrar++);
+    else {
+      s.n++;
+      s.kg += e.prog;
+      if (e.estado === "cumple") (s.ok++, (s.kgOk += e.prog));
+      if (e.tarde) s.tarde++;
+      if (e.incompleta) s.incompleta++;
+      if (e.noLlego) s.noLlego++;
+      if (e.rechazada) s.rechazada++;
+    }
+    por.set(e.semana, s);
+  }
+  return [...por.values()]
+    .map((s) => ({ ...s, pct: s.n ? s.ok / s.n : null, pctKg: s.kg ? s.kgOk / s.kg : null, cerrada: s.domingo < hoy }))
+    .sort((a, b) => a.lunes.localeCompare(b.lunes));
+}
+
+// Medianoche de un día en la zona del sitio de OKR, en UTC (fechas solo-día).
+function medianocheSitio(d) {
+  const z = CONFIG.cumplimiento.zonaSitio;
+  const off = new Intl.DateTimeFormat("en-US", { timeZone: z, timeZoneName: "longOffset" }).formatToParts(new Date(`${d}T12:00:00Z`)).find((p) => p.type === "timeZoneName")?.value || "";
+  const m = off.match(/GMT([+-]\d{2}):?(\d{2})?/);
+  return new Date(m ? `${d}T00:00:00${m[1]}:${m[2] || "00"}` : `${d}T08:00:00Z`).toISOString();
+}
+const diaSitio = (iso) => (iso ? new Date(iso).toLocaleDateString("en-CA", { timeZone: CONFIG.cumplimiento.zonaSitio }) : "");
+const pctTxt = (x) => (x === null ? "—" : `${(x * 100).toLocaleString("es-EC", { maximumFractionDigits: 1 })} %`);
+
+export function comentarioSemana(s) {
+  const c = CONFIG.cumplimiento;
+  const fallas = [
+    s.tarde && `${s.tarde} tarde (más de ${c.toleranciaMin} min)`,
+    s.incompleta && `${s.incompleta} incompletas (menos del ${Math.round(c.cantidadMin * 100)} %)`,
+    s.noLlego && `${s.noLlego} no llegaron`,
+    s.rechazada && `${s.rechazada} rechazadas por Calidad`,
+  ].filter(Boolean);
+  return (
+    `${s.etiqueta} (${fmtDia(s.lunes)}–${fmtDia(s.domingo)}): ${s.ok} de ${s.n} órdenes a tiempo y completas (${pctTxt(s.pct)}). ` +
+    `Ponderado por kg programados: ${pctTxt(s.pctKg)}.` +
+    (fallas.length ? ` Fallas: ${fallas.join(", ")}.` : "") +
+    (s.sinCerrar ? ` ${s.sinCerrar} con recepción sin cerrar en Bodega (no cuentan).` : "") +
+    ` ${c.marca}.`
+  );
+}
+
+// Sube las semanas CERRADAS a la lista Seguimiento (sitio PlanificacinEstratgica).
+// Solo crea o actualiza filas propias (marca en el comentario): una fila del
+// mismo KR y semana cargada a mano no se toca y se informa como «manual».
+export async function sincronizarSeguimiento(semanas) {
+  if (CONFIG.useMock) return { demo: true, filas: {} };
+  const c = CONFIG.cumplimiento;
+  const existentes = await api.items("seguimientoOkr", {
+    where: [["Resultadoclave_x0028_KR_x0029_Id", "eq", c.krId]],
+    top: 1000,
+    select: ["ID", "field_5", "field_6", "field_9", "field_14"],
+  });
+  const filas = {};
+  let creadas = 0, actualizadas = 0;
+  for (const s of semanas.filter((x) => x.cerrada && x.n > 0)) {
+    const valor = Math.round(s.pct * 1000) / 1000;
+    const comentario = comentarioSemana(s);
+    const mismas = existentes.filter((x) => diaSitio(x.field_6) === s.lunes);
+    const propia = mismas.find((x) => (x.field_14 || "").includes(c.marca));
+    const campos = {
+      Title: `CM-04 ${s.etiqueta}`,
+      field_5: s.etiqueta,
+      field_6: medianocheSitio(s.lunes),
+      field_7: medianocheSitio(s.domingo),
+      field_8: medianocheSitio(hoyISO()),
+      field_9: valor,
+      field_14: comentario,
+      Enlaceevidencia: { Description: "Detalle por orden en Hub Recepción", Url: c.enlace },
+      Resultadoclave_x0028_KR_x0029_Id: c.krId,
+    };
+    if (propia) {
+      if (propia.field_9 !== valor || propia.field_14 !== comentario) {
+        await api.update("seguimientoOkr", propia.ID, campos);
+        actualizadas++;
+      }
+      filas[s.lunes] = { estado: "ok", id: propia.ID };
+    } else if (mismas.length) {
+      filas[s.lunes] = { estado: "manual", id: mismas[0].ID, valor: mismas[0].field_9, periodo: mismas[0].field_5 };
+    } else {
+      const it = await api.add("seguimientoOkr", campos);
+      creadas++;
+      filas[s.lunes] = { estado: "ok", id: it?.ID };
+    }
+  }
+  const r = { filas, creadas, actualizadas, cuando: new Date().toISOString(), semana: lunesDe(hoyISO()) };
+  await kv.set("cumplimiento:sync", r);
+  return r;
+}
+
+// Una vez por semana: la primera vez que se abre Compras desde el lunes (si
+// el lunes nadie entra, el martes). Ese envío recalcula todas las semanas
+// cerradas, así que también recoge correcciones de semanas anteriores. Si
+// falla, reintenta en la siguiente apertura con al menos 2 h de espera.
+// Cada equipo lo hace como mucho una vez por semana; si otro ya envió esos
+// valores, solo lee Seguimiento y no escribe nada (únicamente escribe cambios).
+export async function sincronizarSeguimientoSiToca() {
+  if (CONFIG.useMock) return null;
+  const semana = lunesDe(hoyISO());
+  const prev = await kv.get("cumplimiento:sync", null);
+  if (prev?.semana === semana && !prev.error) return prev;
+  if (prev?.error && Date.now() - new Date(prev.cuando).getTime() < 2 * 3600e3) return prev;
+  try {
+    const r = await sincronizarSeguimiento(semanasCumplimiento(await cumplimientoProveedores()));
+    const final = { ...r, semana };
+    await kv.set("cumplimiento:sync", final);
+    return final;
+  } catch (e) {
+    const err = { ...(prev || {}), error: e.status === 403 ? "sin permiso" : e.message, cuando: new Date().toISOString() };
+    await kv.set("cumplimiento:sync", err);
+    return err;
+  }
+}
+
 // ID_N = n.º de orden del día + día + mes de la fecha programada (20112 = 2.ª del 01/12).
 const sufijoIdn = (dia) => dia.slice(8, 10) + dia.slice(5, 7);
 async function ordenesDelDia(dia) {
@@ -435,9 +632,13 @@ export function cambiosOrden(orden, { proveedor, fruta, cantidad, unidad, fecha,
   ].filter((c) => c.campo === "FechaProgramada" || (c.antes ?? null) !== (c.despues ?? null));
 }
 
-export async function cancelarOrden(orden) {
-  await parcharOrdenLocal(orden.ID, { Estado: "Cancelada" });
-  await encolar({ tipo: "update", lista: "ordenes", id: orden.ID, campos: { Estado: "Cancelada" } });
+// El motivo queda al final de ObservacionesCompras (sin columnas nuevas): el
+// KR CM-04 cuenta como falla la cancelada con MOTIVO_NO_ENTREGO.
+export async function cancelarOrden(orden, motivo = null) {
+  const campos = { Estado: "Cancelada" };
+  if (motivo) campos.ObservacionesCompras = [(orden.ObservacionesCompras || "").trim(), motivo].filter(Boolean).join(" ");
+  await parcharOrdenLocal(orden.ID, campos);
+  await encolar({ tipo: "update", lista: "ordenes", id: orden.ID, campos });
 }
 
 // ---------------- recepción (bodega) ----------------

@@ -17,8 +17,15 @@ const SITE = CONFIG.sp.host + CONFIG.sp.sitePath;
 const camposCache = {};
 const JSON_NM = "application/json;odata=nometadata";
 
+// Una lista de OTRO sitio se configura con su ruta completa ("/sites/X/Lists/Y"):
+// la API se llama en ese sitio (ej. Seguimiento de OKR en PlanificacinEstratgica).
 function listUrl(lista) {
-  const rel = `${CONFIG.sp.sitePath}/${CONFIG.sp.listas[lista]}`;
+  const ruta = CONFIG.sp.listas[lista];
+  if (ruta.startsWith("/")) {
+    const sitio = ruta.split("/").slice(0, 3).join("/");
+    return `${CONFIG.sp.host}${sitio}/_api/web/GetList('${encodeURIComponent(ruta)}')`;
+  }
+  const rel = `${CONFIG.sp.sitePath}/${ruta}`;
   return `${SITE}/_api/web/GetList('${encodeURIComponent(rel)}')`;
 }
 

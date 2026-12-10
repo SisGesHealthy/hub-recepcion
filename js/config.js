@@ -37,6 +37,8 @@ export const CONFIG = {
       lotes: "Lists/Lotes", // lotes de producción (Calidad - Planta)
       registros: "Lists/Registros", // mediciones por parada (Calidad - Planta)
       catalogo: "Lists/CatalogoParametrosLiberacion", // rangos por producto
+      // Seguimiento de OKR (otro sitio): Compras sube ahí el CM-04 semanal.
+      seguimientoOkr: "/sites/PlanificacinEstratgica/Lists/Seguimiento",
       parametrosPeso: "Lists/ParametrosPeso", // Control de pesos: nominal/mín/máx por producto
       controlPesos: "Lists/ControlPesos", // Control de pesos: una fila por visita
       temperaturas: "Lists/TemperaturasContenedores", // Temperaturas: una fila por contenedor y turno
@@ -228,6 +230,25 @@ export const CONFIG = {
     // Ídem en Control de pesos (REP- = reprocesos; PTEXP = cajas de exportación).
     excluirPesos: ["PTEXP", "REP-"],
   },
+  // KR CM-04 «Cumplimiento de proveedores completo y a tiempo» (Compras).
+  // Cada orden no cancelada es un caso: cumple si llegó a tiempo Y completa.
+  // Llegada = la primera marca entre Calidad (muestra) y Bodega (recepción).
+  cumplimiento: {
+    desde: "2026-11-02", // lunes de la semana ISO 45
+    toleranciaMin: 60, // minutos después de la hora programada
+    cantidadMin: 0.95, // neto recibido / programado
+    meta: 0.9,
+    lineaBase: 0.84,
+    // Fila del KR en «Catalogo OKR» (lookup de Seguimiento) y marca de las
+    // filas que escribe la app (se actualizan solas; las demás no se tocan).
+    krId: 19,
+    marca: "Calculado automáticamente por Hub Recepción",
+    // Zona del sitio PlanificacinEstratgica: las fechas solo-día se guardan a
+    // medianoche de esa zona (si no, SharePoint muestra el día anterior).
+    zonaSitio: "America/Los_Angeles",
+    enlace: "https://sisgeshealthy.github.io/hub-recepcion/#/compras/cumplimiento",
+  },
+
   // Aviso si el neto recibido se aleja de lo programado más que esto.
   toleranciaCantidad: 0.1,
 

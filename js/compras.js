@@ -12,6 +12,7 @@ import { btnSolicitudes } from "./solicitudes.js";
 const hora = (iso) => new Date(iso).toLocaleTimeString("es-EC", { timeZone: "America/Guayaquil", hour: "2-digit", minute: "2-digit", hour12: false });
 
 export async function render(vista, resto = []) {
+  if (resto[0] === "cumplimiento") return (await import("./cumplimiento.js")).render(vista);
   if (resto[0] === "solicitudes") return (await import("./solicitudes.js")).render(vista, "compras", ["#/compras", "← Órdenes de recepción"]);
   const lista = el("div", { class: "ordenes" }, el("div", { class: "cargando" }, "Cargando órdenes…"));
   const buscar = el("input", { type: "search", class: "obs buscar", placeholder: "Buscar proveedor, fruta o n.º de orden…" });
@@ -20,6 +21,7 @@ export async function render(vista, resto = []) {
       el("div", {}, [el("h1", { class: "titulo" }, "Órdenes de recepción"), el("p", { class: "sub" }, "Compras programa la fruta; Calidad la libera y Bodega la recibe con el mismo n.º de orden")]),
       el("div", { class: "cab-botones" }, [
         el("button", { class: "btn btn-sec", onclick: () => cargar() }, "↻ Actualizar"),
+        el("a", { class: "btn btn-sec", href: "#/compras/cumplimiento", title: "KR CM-04: proveedores a tiempo y completos, por semana" }, "📊 Cumplimiento"),
         btnSolicitudes("compras", "#/compras/solicitudes"),
         el("button", { class: "btn btn-sec", onclick: () => imagenDelDia() }, "📷 Imagen para WhatsApp"),
         el("button", { class: "btn btn-verde btn-xl", onclick: () => formOrden({ alTerminar: cargar }) }, "+ Nueva orden"),
@@ -75,8 +77,9 @@ export async function render(vista, resto = []) {
           ? el("button", {
               class: "btn btn-sec btn-mini btn-borrar",
               onclick: async () => {
-                if (!(await confirmar("Cancelar orden", `#${st.idnDe(o)} · ${(o.Proveedor || "").trim()} · ${o.Fruta}. Deja de aparecer en Calidad y Bodega.`, { si: "Cancelar orden", peligro: true }))) return;
-                await st.cancelarOrden(o);
+                const motivo = await motivoCancelacion(o);
+                if (!motivo) return;
+                await st.cancelarOrden(o, motivo);
                 await st.subirAhora();
                 toast("Orden cancelada");
                 cargar();
@@ -104,9 +107,32 @@ export async function render(vista, resto = []) {
       return vacio(lista, "No se pudo leer SharePoint: " + e.message);
     }
     pintar();
+    st.sincronizarSeguimientoSiToca(); // KR CM-04 a Seguimiento de OKR, en silencio
   }
   buscar.addEventListener("input", pintar);
   cargar();
+}
+
+// Cancelar pide el motivo: si el proveedor no entregó, la orden cuenta como
+// incumplida en el KR CM-04; si HF la reprograma o ya no la necesita, no cuenta.
+function motivoCancelacion(o) {
+  return new Promise((resolve) => {
+    let r = null;
+    const elegir = (m) => () => ((r = m), h.cerrar());
+    const h = hoja(
+      "Cancelar orden",
+      [
+        el("p", { class: "conf-texto" }, `#${st.idnDe(o)} · ${(o.Proveedor || "").trim()} · ${o.Fruta}. Deja de aparecer en Calidad y Bodega. ¿Por qué se cancela?`),
+        el("div", { class: "fila-botones fila-col" }, [
+          el("button", { class: "btn btn-rojo", onclick: elegir(st.MOTIVO_NO_ENTREGO) }, "El proveedor no entregó"),
+          el("button", { class: "btn btn-sec", onclick: elegir(st.MOTIVO_HF) }, "HF la reprogramó o ya no la necesita"),
+          el("button", { class: "btn btn-sec", onclick: () => h.cerrar() }, "No cancelar"),
+        ]),
+        el("p", { class: "nota" }, "«El proveedor no entregó» cuenta como incumplimiento en el indicador de cumplimiento de proveedores."),
+      ],
+      { ancho: 440, onCerrar: () => resolve(r) }
+    );
+  });
 }
 
 // Nueva orden, edición o duplicado. Proveedor con lista (historial) y frutas
