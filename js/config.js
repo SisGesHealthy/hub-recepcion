@@ -412,4 +412,33 @@ export const CONFIG = {
 
   // Rangos de sanidad para MP (detectan errores de tipeo, ej. pH 31 en vez de 3.1).
   rangosMP: { brix: [0, 40], ph: [1.5, 7.5], acidez: [0, 8] },
+
+  // Parámetros internos de recepción por fruta (tabla de Calidad, dic-2026).
+  // Clave = código de la fruta en la orden ("MARACUYA-MP00014" → MP00014).
+  // [mín, máx]; null = sin límite. recorrido/tamano: solo guía para la analista.
+  parametrosMP: {
+    MP00005: { nombre: "Coco", ph: [5.5, 7.0], brix: [5.5, null] },
+    MP00007: { nombre: "Frutilla para pulpa", ph: [3.3, 3.8], brix: [7.5, 10], acidez: [0.6, 1.1] },
+    MP00008: { nombre: "Guanábana", ph: [3.4, 3.8], brix: [12, 17], acidez: [0.7, 1.5] },
+    MP00003: { nombre: "Guayaba", ph: [3.7, 4.5], brix: [6.0, 11.0], acidez: [0.25, 1.0] },
+    MP00036: { nombre: "Mora fresca para pulpa", ph: [2.6, 3.5], brix: [6.5, null], acidez: [1.8, 3.0] },
+    MP00019: { nombre: "Naranjilla", ph: [2.5, 3.5], brix: [7.0, 10.0], acidez: [1.3, 2.9] },
+    MP00212: { nombre: "Naranjilla de jugo", ph: [2.5, 3.5], brix: [7.0, 10.0], acidez: [1.3, 2.9] },
+    MP00020: { nombre: "Papaya", ph: [5.0, 5.7], brix: [8.0, 12.0], acidez: [0.1, 0.4] },
+    MP00012: { nombre: "Tomate de árbol", ph: [3.4, 4.0], brix: [8.0, 11.0], recorrido: "8.0 – 11.0 cm" },
+    MP00014: { nombre: "Maracuyá", ph: [2.8, 3.5], brix: [12, null], acidez: [2.6, 4.6] },
+    MP00006: { nombre: "Frambuesa", ph: [2.8, 3.5], brix: [6.5, 10.0] },
+    MP00027: { nombre: "Tamarindo", ph: [2.0, 2.8], brix: [60, null] },
+    MP00022: { nombre: "Piña", ph: [3.4, 4.0], brix: [10.5, 16.0], acidez: [3.0, 4.2] },
+    MP00160: { nombre: "Durazno", ph: [3.0, 4.0], brix: [8.0, 13.0] },
+    MP00034: { nombre: "Arándano", ph: [2.5, 3.5], brix: [10, 14] },
+    MP00213: { nombre: "Durazno para picar", ph: [3.0, 4.0], brix: [9.0, 14.0] },
+    MP00232: { nombre: "Mango", ph: [3.8, 4.5], brix: [14, 20], acidez: [0.28, 0.8] },
+    MP00241: { nombre: "Tomate de árbol para congelar", ph: [2.8, 4.0], brix: [8.0, 11.0], tamano: "3,5 – 4,2 cm en la parte ancha" },
+    MP00154: { nombre: "Frutilla para topping", ph: [3.3, 3.8], brix: [7, 11], tamano: "2,5 cm de diámetro" },
+    MORA551: { nombre: "Mora despitonada", ph: [2.6, 3.5], brix: [6.5, null] },
+    MP00242: { nombre: "Mora despitonada CAT 1", ph: [2.6, 3.5], brix: [6.5, null] },
+    MP00243: { nombre: "Naranjilla entera", ph: [2.5, 3.5], brix: [7.0, 10.0], tamano: "4 cm" },
+    MP00030: { nombre: "Limón Meyer", ph: [6.0, 8.5], brix: [2.0, 4.0], acidez: [5.0, 7.0] },
+  },
 };

@@ -973,3 +973,6 @@ a.control-fila { color: inherit; text-decoration: none; }
 .cp-origen { display: block; font-size: 0.72rem; color: #7a5a00; }
 .cp-origen.sin { color: #a14b00; font-weight: 600; }
 .cp-d-nota { font-size: 0.72rem; font-weight: normal; margin-top: 4px; }
+.guia-mp { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; font-size: 13px; padding: 8px 10px; margin: 6px 0 10px; border-radius: 10px; background: var(--ok-bg); border: 1px solid var(--verde); }
+.guia-mp b { width: 100%; }
+.guia-mp.sin { background: transparent; border-style: dashed; color: var(--dim); }

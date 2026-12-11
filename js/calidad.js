@@ -87,14 +87,33 @@ async function liberar(orden, alTerminar) {
   const [p0, p1] = CONFIG.rangosMP.ph;
   const [a0, a1] = CONFIG.rangosMP.acidez;
   const ratioTxt = el("div", { class: "ratio" });
+  // Parámetros internos de la fruta: guía y color (verde dentro, rojo fuera).
+  const par = st.parametrosDeFruta(orden.Fruta);
+  const pinta = (campo, r) => {
+    campo.wrap.classList.remove("ok", "bajo", "alto");
+    const e = st.enRango(campo.val(), r);
+    if (e) campo.wrap.classList.add(e);
+  };
+  const colorear = () => { if (par) { pinta(brix, par.brix); pinta(ph, par.ph); pinta(acidez, par.acidez); } };
   const recalc = () => {
     const b = brix.val();
     const a = acidez.val();
     ratioTxt.textContent = b && a ? `Ratio °Brix/acidez: ${(b / a).toFixed(2)}` : "";
+    colorear();
   };
   const brix = campoNum("°Brix", { oninput: recalc });
-  const ph = campoNum("pH");
+  const ph = campoNum("pH", { oninput: recalc });
   const acidez = campoNum("Acidez", { sufijo: "%", oninput: recalc });
+  const guia = par
+    ? el("div", { class: "guia-mp" }, [
+        el("b", {}, `Parámetros · ${par.nombre}`),
+        el("span", {}, `°Brix ${st.textoRango(par.brix)}`),
+        el("span", {}, `pH ${st.textoRango(par.ph)}`),
+        el("span", {}, `Acidez ${par.acidez ? st.textoRango(par.acidez) + " %" : "—"}`),
+        par.recorrido ? el("span", {}, `Recorrido ${par.recorrido}`) : null,
+        par.tamano ? el("span", {}, `Tamaño ${par.tamano}`) : null,
+      ])
+    : el("div", { class: "guia-mp sin" }, "Esta fruta no tiene parámetros internos cargados: revisa con la tabla de Calidad.");
   const obs = el("textarea", { rows: "2", placeholder: "Novedades o condiciones (obligatorio si se libera con condición)" });
   const ref = el("div", { class: "referencia" }, "Buscando análisis anteriores…");
 
@@ -153,6 +172,7 @@ async function liberar(orden, alTerminar) {
   const analisis = el("section", { class: "bloque-insp" }, [
     el("div", { class: "bloque-cab" }, [el("h3", {}, "2 · Análisis")]),
     ref,
+    guia,
     el("div", { class: "campos-3" }, [brix.wrap, ph.wrap, acidez.wrap]),
     ratioTxt,
     el("div", { class: "preg" }, [el("span", {}, "Madurez (1–5)"), el("div", { class: "opts" }, madBtns)]),
@@ -205,7 +225,11 @@ async function liberar(orden, alTerminar) {
     if (faltan.length) return toast(`Falta responder: ${faltan.map((k) => NOMBRES[k]).join(", ")}`, "err");
     if (!resp.madurez) return toast("Falta la madurez (1–5)", "err");
     if (v.brix === null || v.ph === null) return toast("Ingresa al menos °Brix y pH", "err");
-    if (fuera(v.brix, b0, b1) || fuera(v.ph, p0, p1) || fuera(v.acidez, a0, a1)) {
+    const fueraPar = par ? [["°Brix", v.brix, par.brix], ["pH", v.ph, par.ph], ["Acidez", v.acidez, par.acidez]].filter(([, x, r]) => ["bajo", "alto"].includes(st.enRango(x, r))) : [];
+    if (decision === "Liberado" && fueraPar.length) {
+      const ok = await confirmar("Fuera del parámetro de la fruta", `${fueraPar.map(([n, x, r]) => `${n} ${String(x).replace(".", ",")} (parámetro ${st.textoRango(r)})`).join(" · ")}. ¿Liberar de todas formas?`, { si: "Sí, liberar", no: "Revisar" });
+      if (!ok) return;
+    } else if (fuera(v.brix, b0, b1) || fuera(v.ph, p0, p1) || fuera(v.acidez, a0, a1)) {
       const ok = await confirmar("Valor fuera de lo habitual", `°Brix ${v.brix} · pH ${v.ph} · acidez ${v.acidez ?? "—"}. ¿Es correcto o es un error de tipeo?`, { si: "Es correcto", no: "Corregir" });
       if (!ok) return;
     }

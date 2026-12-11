@@ -264,6 +264,20 @@ export function clasificarOrdenes(rows) {
 
 // ---------------- compras: órdenes de recepción ----------------
 
+// Parámetros internos de la fruta de una orden (CONFIG.parametrosMP) o null.
+export function parametrosDeFruta(fruta) {
+  const m = String(fruta || "").toUpperCase().match(/-\s*([A-Z]+\d+)\s*$/);
+  return (m && CONFIG.parametrosMP?.[m[1]]) || null;
+}
+// "bajo" | "alto" | "ok" | null (sin dato o sin rango)
+export function enRango(v, r) {
+  if (v === null || v === undefined || isNaN(v) || !r) return null;
+  if (r[0] !== null && r[0] !== undefined && v < r[0]) return "bajo";
+  if (r[1] !== null && r[1] !== undefined && v > r[1]) return "alto";
+  return "ok";
+}
+export const textoRango = (r) => (!r ? "—" : r[1] === null || r[1] === undefined ? `mín ${r[0]}` : r[0] === null || r[0] === undefined ? `máx ${r[1]}` : `${r[0]} – ${r[1]}`).replace(/\./g, ",");
+
 export async function opcionesFruta() {
   try {
     const xs = await api.opcionesDe("ordenes", "Fruta");
@@ -1993,6 +2007,7 @@ export async function cerrarLote(lote) {
 // (Documentos compartidos/HubRecepcion/configuracion.json) que Sistemas edita
 // desde la app. Si no existe o no hay red, se usa lo de config.js / la copia.
 function aplicarConfig(cfg) {
+  if (cfg?.parametrosMP && typeof cfg.parametrosMP === "object") CONFIG.parametrosMP = { ...CONFIG.parametrosMP, ...cfg.parametrosMP };
   if (cfg?.accesos && Object.keys(cfg.accesos).length) {
     // La lista guardada reemplaza a la de config.js (así se pueden quitar cuentas).
     CONFIG.accesos = Object.fromEntries(
