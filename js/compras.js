@@ -339,12 +339,30 @@ function dibujarDia(dia, os) {
     totales[k] = (totales[k] || 0) + (Number(o.CantidadProgramada) || 0);
   }
   const nTot = Object.keys(totales).length;
-  const H = 210 + Math.max(1, os.length) * FILA + (nTot ? 70 + nTot * 40 : 0) + 60;
   const c = document.createElement("canvas");
   c.width = W;
-  c.height = H;
-  const g = c.getContext("2d");
+  let g = c.getContext("2d");
   const F = (peso, t) => `${peso} ${t}px Segoe UI, Roboto, Arial, sans-serif`;
+  // Observaciones de Compras: debajo de la fila, hasta 2 líneas.
+  const OBS_X = PAD + 100, OBS_W = W - PAD - OBS_X, OBS_L = 32;
+  g.font = F(400, 22);
+  const partir = (t) => {
+    const lineas = [];
+    let act = "";
+    for (const w of String(t || "").trim().split(/\s+/).filter(Boolean)) {
+      const prueba = act ? `${act} ${w}` : w;
+      if (g.measureText(prueba).width > OBS_W && act) (lineas.push(act), (act = w));
+      else act = prueba;
+    }
+    if (act) lineas.push(act);
+    if (lineas.length > 2) lineas.splice(1, lineas.length, lineas.slice(1).join(" "));
+    return lineas;
+  };
+  const obsDe = os.map((o) => partir(o.ObservacionesCompras));
+  const altoFila = (i) => FILA + (obsDe[i].length ? obsDe[i].length * OBS_L + 4 : 0);
+  const H = 210 + (os.length ? os.reduce((a, _, i) => a + altoFila(i), 0) : FILA) + (nTot ? 70 + nTot * 40 : 0) + 60;
+  c.height = H;
+  g = c.getContext("2d");
   const corta = (t, max) => {
     t = String(t || "");
     while (g.measureText(t).width > max && t.length > 3) t = t.slice(0, -2);
@@ -362,7 +380,7 @@ function dibujarDia(dia, os) {
   g.font = F(500, 28);
   g.fillText(`${f.charAt(0).toUpperCase()}${f.slice(1)} · ${os.length} orden${os.length === 1 ? "" : "es"}`, PAD, 105);
   // encabezados
-  const cols = [["Hora", PAD], ["Proveedor", PAD + 110], ["Fruta", PAD + 430], ["Cantidad", W - PAD - 250], ["N.º", W - PAD - 90]];
+  const cols = [["Hora", PAD], ["Proveedor", PAD + 100], ["Fruta", PAD + 390], ["Cantidad", W - PAD - 165]];
   let y = 175;
   g.fillStyle = "#5f7a2e";
   g.font = F(700, 24);
@@ -378,22 +396,24 @@ function dibujarDia(dia, os) {
   os.forEach((o, i) => {
     if (i % 2 === 0) {
       g.fillStyle = "#f5f7f0";
-      g.fillRect(PAD - 10, y + 6, W - 2 * PAD + 20, FILA);
+      g.fillRect(PAD - 10, y + 6, W - 2 * PAD + 20, altoFila(i));
     }
     const base = y + 46;
     g.fillStyle = "#1d2318";
     g.font = F(700, 28);
     g.fillText(new Date(o.FechaProgramada).toLocaleTimeString("es-EC", { timeZone: "America/Guayaquil", hour: "2-digit", minute: "2-digit", hour12: false }), cols[0][1], base);
     g.font = F(600, 26);
-    g.fillText(corta((o.Proveedor || "").trim(), 300), cols[1][1], base);
-    g.font = F(400, 24);
+    g.fillText(corta((o.Proveedor || "").trim(), 275), cols[1][1], base);
+    g.font = F(400, 21);
     g.fillText(corta(sinCodigo(o.Fruta), cols[3][1] - cols[2][1] - 20), cols[2][1], base);
     g.font = F(700, 28);
     g.fillText(`${Number(o.CantidadProgramada || 0).toLocaleString("es-EC")} ${o.Unidad || "KG"}`, cols[3][1], base);
-    g.fillStyle = "#6b7562";
-    g.font = F(500, 22);
-    g.fillText(`#${o.OData__x0049_D2 ?? ""}`, cols[4][1], base);
-    y += FILA;
+    if (obsDe[i].length) {
+      g.fillStyle = "#4a5a3a";
+      g.font = F(400, 22);
+      obsDe[i].forEach((l, j) => g.fillText(corta(j === 0 ? `📝 ${l}` : l, OBS_W), OBS_X, base + 34 + j * OBS_L));
+    }
+    y += altoFila(i);
   });
   // totales por fruta
   if (nTot) {
@@ -408,7 +428,7 @@ function dibujarDia(dia, os) {
       g.font = F(500, 24);
       g.fillText(corta(sinCodigo(fr), 640), PAD, y + 30);
       g.font = F(700, 24);
-      g.fillText(`${v.toLocaleString("es-EC")} ${u}`, W - PAD - 250, y + 30);
+      g.fillText(`${v.toLocaleString("es-EC")} ${u}`, W - PAD - 165, y + 30);
       y += 40;
     }
   }
