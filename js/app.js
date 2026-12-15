@@ -71,6 +71,13 @@ async function main() {
   window.addEventListener("hashchange", rutear);
   rutear();
   if ("serviceWorker" in navigator && !CONFIG.useMock) activarActualizaciones();
+  // Reportes de turno copiados que no llegaron al canal de Teams (sin señal): se reintentan solos.
+  if (getUsuario().accesos.includes("turno")) {
+    const subir = () => import("./turno.js").then((t) => t.subirPendientes()).catch(() => {});
+    subir();
+    window.addEventListener("online", subir);
+    setInterval(subir, 2 * 60000);
+  }
 }
 
 // Actualización sola: cuando se publica una versión nueva, la app abierta en la tablet la detecta
@@ -116,7 +123,7 @@ function pintarBarra() {
   // Acceso rápido a los registros M.ASC.02R04 / R05 (solo consulta).
   const verRegistros = puedeVerRegistros(u) ? el("a", { class: "btn btn-sec btn-mini barra-registros", href: "#/registros/r04", title: "Registros M.ASC.02R04 y R05 (consulta)" }, "📊 Registros") : null;
   // Reporte de cambio de turno (módulo "turno": por defecto solo calidad2).
-  const verTurno = u.accesos.includes("turno") ? el("a", { class: "btn btn-sec btn-mini barra-registros", href: "#/turno", title: "Enviar el reporte de cambio de turno al canal de Teams" }, ["📋", el("span", { class: "txt-ancho" }, " Reporte de turno")]) : null;
+  const verTurno = u.accesos.includes("turno") ? el("a", { class: "btn btn-sec btn-mini barra-registros", href: "#/turno", title: "Reporte de cambio de turno" }, ["📋", el("span", { class: "txt-ancho" }, " Reporte de turno")]) : null;
   barra.append(
     el("a", { href: "#/", class: "barra-marca" }, [el("img", { src: "icons/logo.png", alt: "" }), el("span", {}, "Recepción y Liberación")]),
     el("div", { class: "barra-der" }, [

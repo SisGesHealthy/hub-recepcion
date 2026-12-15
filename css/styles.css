@@ -811,11 +811,19 @@ a.control-fila { color: inherit; text-decoration: none; }
 .tr-doc h4 { margin: 12px 0 4px; font-size: 14px; }
 .tr-texto { white-space: pre-line; font-size: 13px; margin: 4px 0; }
 .tr-hechos th { width: 55%; font-weight: 600; background: transparent; }
-.tr-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 10px 0; }
-.tr-kpi { border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; display: flex; flex-direction: column; }
-.tr-kpi small { color: var(--dim); font-size: 12px; }
-.tr-kpi b { font-size: 24px; }
-@media print { .tr-doc { font-size: 11px; } .tr-kpi b { font-size: 18px; } }
+@media print { .tr-doc { font-size: 11px; } }
+/* obligatorios: marca roja en lo que falta y lista antes de copiar */
+.tr-tag.oblig { background: var(--err-bg); color: var(--rojo); }
+.tr-tag.opc { background: var(--bg, #f3f5ef); color: var(--dim); }
+.campo.tr-falta > .campo-label, .tr-falta > .campo > .campo-label { color: var(--rojo); }
+.campo.tr-falta > input, .campo.tr-falta > select, input.tr-in-corto.tr-falta { border-color: var(--rojo); background: var(--err-bg); }
+.tr-falta .tr-op:not(.on) { border-color: var(--rojo); }
+.tr-pend { border-left: 5px solid var(--rojo); }
+.tr-pend ul { margin: 8px 0 0; padding-left: 20px; }
+.tr-ir { border: 0; background: none; padding: 4px 0; font: inherit; color: var(--rojo); text-decoration: underline; text-align: left; cursor: pointer; }
+.tr-listo { color: var(--verde); font-weight: 700; }
+.btn.tr-bloq { opacity: .5; }
+.tr-prev { user-select: none; -webkit-user-select: none; }
 @media (max-width: 700px) { .txt-ancho { display: none; } }
 
 /* ---------- Check Packing (despacho de producto terminado) ---------- */
