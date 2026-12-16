@@ -619,8 +619,18 @@ export async function ordenRecibida(orden) {
 // Editar una orden aún no recibida. Si cambia el día y Calidad no la analizó,
 // toma el n.º del nuevo día; si ya hay liberación, el n.º se mantiene (es el
 // que la vincula) y la liberación se corrige si cambió proveedor o fruta.
-export async function editarOrdenCompras(orden, { proveedor, fruta, cantidad, unidad, fecha, hora, obs }) {
+// La FRUTA queda fija desde que Calidad la analiza (los °Brix/pH son de esa
+// fruta): después solo la cambia Sistemas, con justificación.
+export const MSG_FRUTA_FIJA = "Calidad ya analizó esta orden con esa fruta: no se puede cambiar. Si llegó otra fruta, crea una orden nueva; si fue un error, pide la corrección a Sistemas.";
+export async function editarOrdenCompras(orden, { proveedor, fruta, cantidad, unidad, fecha, hora, obs }, justificacion = "") {
+  // Estado actual: Calidad pudo analizarla mientras el formulario estaba abierto.
+  orden = (await itemPorId("ordenes", orden.ID)) || orden;
   if (await ordenRecibida(orden)) throw new Error("Bodega ya recibió esta orden: el cambio va por solicitud.");
+  const cambiaFruta = fruta !== orden.Fruta;
+  if (cambiaFruta && (orden.Estado_calidad || "Pendiente") !== "Pendiente") {
+    if (!esAdministrador()) throw new Error(MSG_FRUTA_FIJA);
+    if (justificacion.trim().length < 10) throw new Error("Escribe la justificación del cambio de fruta.");
+  }
   const liberada = (orden.Estado_calidad || "Pendiente") !== "Pendiente";
   const diaAntes = diaISO(orden.FechaProgramada);
   const campos = {
@@ -640,6 +650,7 @@ export async function editarOrdenCompras(orden, { proveedor, fruta, cantidad, un
   if (liberada && (proveedor !== (orden.Proveedor || "").trim() || fruta !== orden.Fruta)) {
     const lib = (await api.items("liberaciones", { where: [["ID_1", "eq", orden.OData__x0049_D2]], orderby: "ID desc", top: 1 }))[0];
     if (lib) await api.update("liberaciones", lib.ID, { Proveedor: proveedor, Fruta: fruta });
+    if (cambiaFruta) await dejarConstancia({ modulo: "compras", lista: "ordenes", itemId: orden.ID, referencia: `Orden #${idn} · ${proveedor} · ya analizada por Calidad`, cambios: [{ campo: "Fruta", etiqueta: "Fruta (orden y liberación)", antes: orden.Fruta, despues: fruta }], justificacion });
   }
   return idn;
 }
@@ -651,7 +662,7 @@ export function cambiosOrden(orden, { proveedor, fruta, cantidad, unidad, fecha,
   const fmt = (x) => new Date(x).toLocaleString("es-EC", { timeZone: TZ, dateStyle: "short", timeStyle: "short" });
   return [
     { campo: "Proveedor", etiqueta: "Proveedor", antes: (orden.Proveedor || "").trim() || null, despues: proveedor },
-    { campo: "Fruta", etiqueta: "Fruta", antes: orden.Fruta || null, despues: fruta },
+    { campo: "Fruta", etiqueta: "Fruta", antes: orden.Fruta || null, despues: fruta, idn: idnDe(orden), desde: orden.Created || null },
     { campo: "CantidadProgramada", etiqueta: "Cantidad programada", antes: orden.CantidadProgramada ?? null, despues: cantidad },
     { campo: "Unidad", etiqueta: "Unidad", antes: orden.Unidad || null, despues: unidad },
     ...(mismaFecha ? [] : [{ campo: "FechaProgramada", etiqueta: `Fecha programada (${orden.FechaProgramada ? fmt(orden.FechaProgramada) : "—"} → ${fmt(iso)})`, antes: orden.FechaProgramada || null, despues: iso }]),
@@ -1080,6 +1091,75 @@ export async function detalleRecepcion(id) {
   const enRango = pallets.filter((p) => !p.hora || new Date(p.hora).getTime() <= fin);
   const pendiente = (await idb.getAll("outbox")).some((o) => o.lista === "recepciones" && o.where?.some((w) => w[0] === "ID_1" && w[2] === idn));
   return { rec, orden: ordenes[0] || null, liberacion: libs[0] || null, liberaciones: libs, pallets: enRango, pendiente };
+}
+
+// ---- correcciones de Sistemas sobre recepciones cerradas ----
+// Edita una recepción finalizada. La fruta y el proveedor se corrigen también
+// en la orden y en la liberación, para que las tres digan lo mismo. No reenvía
+// el correo al proveedor (EstadoAnterior no se toca).
+export async function editarRecepcionCerrada({ rec, orden, liberacion }, v, justificacion) {
+  if (!esAdministrador()) throw new Error("Solo Sistemas puede editar una recepción cerrada.");
+  const cambios = [
+    ["Proveedor", "Proveedor", (rec.Proveedor || "").trim()], ["Fruta", "Fruta", rec.Fruta],
+    ["TotalBruto", "Bruto (kg)", rec.TotalBruto], ["TotalTara", "Tara (kg)", rec.TotalTara], ["TotalNeto", "Neto (kg)", rec.TotalNeto],
+    ["Bodeguero", "Bodeguero", rec.Bodeguero], ["Conductor", "Conductor", rec.Conductor], ["Placa", "Placa", rec.Placa],
+    ["ObservacionesProveedor", "Comentarios", rec.ObservacionesProveedor],
+  ].map(([campo, etiqueta, antes]) => ({ campo, etiqueta, antes: antes ?? null, despues: v[campo] ?? null })).filter((c) => (c.antes === "" ? null : c.antes) !== (c.despues === "" ? null : c.despues));
+  const ligados = [];
+  for (const [lista, it, nombre] of [["ordenes", orden, "orden"], ["liberaciones", liberacion, "liberación"]]) {
+    if (!it) continue;
+    const campos = {};
+    for (const k of ["Proveedor", "Fruta"])
+      if ((it[k] || "").trim() !== (v[k] || "").trim()) {
+        campos[k] = v[k];
+        ligados.push({ campo: `${lista}.${k}`, etiqueta: `${k} en la ${nombre}`, antes: it[k] || null, despues: v[k] });
+      }
+    if (Object.keys(campos).length) await encolar({ tipo: "update", lista, id: it.ID, campos });
+  }
+  if (!cambios.length && !ligados.length) throw new Error("No cambiaste ningún dato");
+  if (cambios.length) await encolar({ tipo: "update", lista: "recepciones", id: rec.ID, campos: Object.fromEntries(cambios.map((c) => [c.campo, c.despues])) });
+  await dejarConstancia({ modulo: "recepcion", lista: "recepciones", itemId: rec.ID, referencia: `Recepción #${rec.ID_1} · ${(rec.Proveedor || "").trim()} · ${rec.Fruta || ""} · ${fmtFecha(rec.HoraCierre, false)}`, cambios: [...cambios, ...ligados], justificacion });
+}
+
+// Órdenes liberadas por Calidad que no tienen pesaje: sin recepción, o con una
+// abierta en la que no se pesó ningún pallet.
+export async function ordenesSinPesaje(dias = 30) {
+  return (await historialLiberaciones(dias)).filter((h) => h.lib.Estado === "Liberado" && h.orden && h.orden.Estado !== "Cancelada" && h.estadoRecepcion !== "Recibida" && !h.pallets);
+}
+
+// Entrada manual (Sistemas): la fruta llegó pero no se pesó en la app. Crea la
+// recepción ya finalizada, marcada como manual y con su justificación. Va en
+// línea: se necesita el ID para dejar la constancia. No envía correo.
+export async function entradaManual({ orden, liberacion }, v, justificacion) {
+  if (!esAdministrador()) throw new Error("Solo Sistemas puede registrar una entrada manual.");
+  const idn = idnDe(orden);
+  const desde = new Date(new Date(orden.Created || 0).getTime() - 86400000);
+  const ya = await api.items("recepciones", { where: [["ID_1", "eq", idn], ["HoraLlegada", "ge", desde]], orderby: "ID desc", top: 5 });
+  if (ya.some((r) => r.Estado === "Finalizada")) throw new Error("Esta orden ya tiene una recepción cerrada: edítala en Recepciones cerradas.");
+  const abierta = ya.find((r) => r.Estado === "En Proceso");
+  if (abierta && (await palletsDelServidor(idn, abierta.HoraLlegada)).length) throw new Error("Bodega tiene esta recepción abierta con pallets pesados: debe finalizarla.");
+  const campos = {
+    ID_1: idn,
+    Proveedor: orden.Proveedor,
+    Fruta: liberacion.Fruta || orden.Fruta,
+    HoraLlegada: v.llegada,
+    HoraCierre: v.llegada,
+    TotalNeto: v.neto,
+    TotalBruto: null, // no se pesó: solo se conoce el neto
+    TotalTara: null,
+    Bodeguero: v.bodeguero || null,
+    ObservacionesProveedor: `[Entrada manual, sin pesaje en la app] ${justificacion}`,
+    Operario: usuario?.nombre || "",
+    Estado: "Finalizada",
+    EstadoAnterior: "Finalizada", // no dispara el correo al proveedor
+  };
+  const item = abierta ? abierta : await api.add("recepciones", { Title: `Recepción ${fmtFecha(v.llegada)}`, ...campos });
+  if (abierta) await api.update("recepciones", abierta.ID, campos);
+  await kv.del(kRec(idn));
+  await encolar({ tipo: "update", lista: "ordenes", id: orden.ID, campos: { Estado: "Completada" } });
+  await parcharOrdenLocal(orden.ID, { Estado: "Completada" });
+  await dejarConstancia({ modulo: "recepcion", lista: "recepciones", itemId: item.ID, referencia: `ENTRADA MANUAL · Recepción #${idn} · ${(orden.Proveedor || "").trim()} · ${campos.Fruta}`, cambios: [{ campo: "TotalNeto", etiqueta: "Neto (kg), sin pesaje", antes: null, despues: v.neto }], justificacion });
+  return item.ID;
 }
 
 // Vuelve a disparar el flujo de correo de una recepción ya cerrada: el
@@ -2370,6 +2450,30 @@ async function efectosColaterales(lista, cambios) {
   const e = lista === "liberaciones" && cambios.find((c) => c.campo === "Estado" && c.idn);
   // opcional: si la orden ya no existe, no se traba la cola por esto.
   if (e) await encolar({ tipo: "updateWhere", lista: "ordenes", where: [["OData__x0049_D2", "eq", e.idn]], campos: { Estado_calidad: e.despues }, opcional: true });
+  // Corregir la fruta de una orden corrige también su liberación y su recepción.
+  const f = lista === "ordenes" && cambios.find((c) => c.campo === "Fruta" && c.idn);
+  if (f) {
+    const desde = new Date(new Date(f.desde || 0).getTime() - 86400000); // el ID_N se repite cada año
+    await encolar({ tipo: "updateWhere", lista: "liberaciones", where: [["ID_1", "eq", f.idn], ["HoraCierre", "ge", desde]], campos: { Fruta: f.despues }, opcional: true });
+    await encolar({ tipo: "updateWhere", lista: "recepciones", where: [["ID_1", "eq", f.idn], ["HoraLlegada", "ge", desde]], campos: { Fruta: f.despues }, opcional: true });
+  }
+}
+const tocaFruta = (lista, cambios) => lista === "ordenes" && cambios.some((c) => c.campo === "Fruta");
+
+// Constancia de un cambio ya aplicado (antes → después, quién, cuándo y por qué).
+async function dejarConstancia({ modulo, lista, itemId, referencia, cambios, justificacion }) {
+  const Title = nuevoCodigo();
+  await encolar({
+    tipo: "add",
+    lista: "solicitudes",
+    clave: [["Title", "eq", Title]],
+    campos: {
+      Title, Modulo: modulo, Lista: lista, ItemID: itemId, Referencia: referencia,
+      Cambios: JSON.stringify(cambios), Resumen: resumenCambios(cambios), Justificacion: justificacion,
+      Solicitante: usuario?.nombre || "", SolicitanteCorreo: usuario?.correo || "", Estado: "Aprobada",
+      Resolutor: usuario?.nombre || usuario?.correo || "", FechaResolucion: new Date().toISOString(), Directa: true,
+    },
+  });
 }
 
 export const NOMBRES_MODULO = { planta: "Calidad - Planta", calidad: "Calidad (MP) · liberaciones", recepcion: "Lote e ingreso de recepciones", compras: "Compras · órdenes de recepción" };
@@ -2427,6 +2531,7 @@ export async function resolverSolicitud(sol, aprobar, comentario = "") {
   if (!esAprobador(sol.Modulo)) throw new Error("Esta cuenta no puede aprobar cambios de este módulo.");
   if (aprobar) {
     const cambios = JSON.parse(sol.Cambios || "[]");
+    if (tocaFruta(sol.Lista, cambios) && !esAdministrador()) throw new Error("El cambio de fruta de una orden ya recibida solo lo aprueba Sistemas.");
     const campos = Object.fromEntries(cambios.map((c) => [c.campo, c.despues === "" ? null : c.despues]));
     if (Object.keys(campos).length) await encolar({ tipo: "update", lista: sol.Lista, id: sol.ItemID, campos });
     await efectosColaterales(sol.Lista, cambios);
@@ -2442,6 +2547,7 @@ export async function resolverSolicitud(sol, aprobar, comentario = "") {
 // Edición directa de un aprobador: se aplica y queda la constancia.
 export async function editarDirecto({ modulo, lista, item, referencia, cambios, justificacion }) {
   if (!esAprobador(modulo)) throw new Error("Esta cuenta no puede editar directamente: envía una solicitud.");
+  if (tocaFruta(lista, cambios) && !esAdministrador()) throw new Error(MSG_FRUTA_FIJA);
   const campos = Object.fromEntries(cambios.map((c) => [c.campo, c.despues === "" ? null : c.despues]));
   await encolar({ tipo: "update", lista, id: item.ID, campos });
   await efectosColaterales(lista, cambios);

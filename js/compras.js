@@ -143,6 +143,9 @@ async function formOrden({ orden = null, base = null, recibida = false, alTermin
   const datos = orden || base || {};
   const liberada = editando && (orden.Estado_calidad || "Pendiente") !== "Pendiente";
   const aprobador = st.esAprobador("compras");
+  // Ya analizada o recibida: la fruta queda fija (solo Sistemas la corrige).
+  const analizada = liberada || recibida;
+  const frutaFija = analizada && !st.esAdministrador();
   const just = el("textarea", { rows: "3", placeholder: "¿Por qué se cambia? (ej. la cantidad programada estaba mal digitada)" });
   const manana = st.sumarDias(st.hoyISO(), 1);
 
@@ -166,7 +169,9 @@ async function formOrden({ orden = null, base = null, recibida = false, alTermin
     fruta.append(el("option", { value: "" }, "— Elige la fruta —"));
     if (habituales.length) fruta.append(el("optgroup", { label: "Habituales de este proveedor" }, habituales.map((f) => el("option", { value: f }, f))));
     fruta.append(el("optgroup", { label: habituales.length ? "Todas las frutas" : "Frutas" }, frutas.filter((f) => !habituales.includes(f)).map((f) => el("option", { value: f }, f))));
-    fruta.value = actual && frutas.includes(actual) ? actual : habituales.length === 1 ? habituales[0] : "";
+    if (analizada && actual && !frutas.includes(actual)) fruta.append(el("option", { value: actual }, actual));
+    fruta.value = actual && (analizada || frutas.includes(actual)) ? actual : habituales.length === 1 ? habituales[0] : "";
+    fruta.disabled = frutaFija;
   };
   // Al elegir proveedor/fruta (orden nueva): propone cantidad, unidad y hora de su última orden.
   const proponer = () => {
@@ -205,16 +210,17 @@ async function formOrden({ orden = null, base = null, recibida = false, alTermin
           ? "Bodega ya recibió esta orden: el cambio se aplica al guardar y queda registrado con tu justificación."
           : "Bodega ya recibió esta orden: el cambio NO se aplica todavía, se envía para aprobación con tu justificación.")
       : liberada
-        ? el("p", { class: "nota" }, "Calidad ya analizó esta orden: si corriges proveedor o fruta, se corrige también en su liberación. El n.º de orden no cambia.")
+        ? el("p", { class: "nota" }, "Calidad ya analizó esta orden: si corriges el proveedor, se corrige también en su liberación. El n.º de orden no cambia.")
         : null,
     campo("Proveedor", el("div", {}, [prov, dl])),
     el("p", { class: "nota" }, "Si el proveedor es nuevo, escríbelo completo: queda en la lista para la próxima vez."),
     campo("Fruta", fruta),
+    frutaFija ? el("p", { class: "nota" }, `🔒 ${st.MSG_FRUTA_FIJA}`) : analizada ? el("p", { class: "nota" }, "Solo Sistemas: al cambiar la fruta se corrige también en la liberación de Calidad y en la recepción.") : null,
     el("div", { class: "campos-2" }, [cant.wrap, campo("Unidad", unidad)]),
     el("div", { class: "campos-2" }, [campo("Fecha de llegada", fecha), campo("Hora", horaI)]),
     campo("Observaciones", obs),
     idInfo,
-    recibida ? campo("Justificación (obligatoria)", just) : null,
+    recibida ? campo("Justificación (obligatoria)", just) : analizada && !frutaFija ? campo("Justificación (obligatoria si cambias la fruta)", just) : null,
     btn,
   ]);
   setTimeout(() => (prov.value ? cant.input : prov).focus(), 250);
@@ -249,7 +255,7 @@ async function formOrden({ orden = null, base = null, recibida = false, alTermin
       return alTerminar?.();
     }
     try {
-      const r = editando ? await st.editarOrdenCompras(orden, v) : await st.crearOrdenCompras(v);
+      const r = editando ? await st.editarOrdenCompras(orden, v, just.value.trim()) : await st.crearOrdenCompras(v);
       h.cerrar();
       toast(editando ? `Orden #${r} actualizada` : `Orden #${r} creada: ya la ven Calidad y Bodega`);
       alTerminar?.();

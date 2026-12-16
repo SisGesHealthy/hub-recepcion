@@ -4,7 +4,119 @@
 
 import { el, clear } from "./dom.js";
 import * as st from "./store.js";
-import { toast, confirmar, imagen, vacio, hoja } from "./ui.js";
+import { CONFIG } from "./config.js";
+import { toast, confirmar, imagen, vacio, hoja, campoNum } from "./ui.js";
+
+const campoDe = (t, x) => el("label", { class: "campo" }, [el("span", { class: "campo-label" }, t), x]);
+const selBodeguero = (v) => el("select", {}, [...new Set(["", ...CONFIG.bodegueros, v || ""])].map((b) => el("option", { value: b, ...(b === (v || "") ? { selected: "" } : {}) }, b || "—")));
+
+// Sistemas corrige una recepción ya cerrada (con justificación y constancia).
+async function editarCerrada(d) {
+  const { rec, orden, liberacion } = d;
+  const frutas = [...new Set([...(await st.opcionesFruta()), rec.Fruta, orden?.Fruta, liberacion?.Fruta].filter(Boolean))];
+  const txt = (v) => el("input", { type: "text", value: v || "", autocomplete: "off" });
+  const prov = txt((rec.Proveedor || "").trim());
+  const fruta = el("select", {}, frutas.map((f) => el("option", { value: f, ...(f === rec.Fruta ? { selected: "" } : {}) }, f)));
+  const bruto = campoNum("Bruto", { sufijo: "kg", valor: rec.TotalBruto ?? "" });
+  const tara = campoNum("Tara", { sufijo: "kg", valor: rec.TotalTara ?? "" });
+  const neto = campoNum("Neto recibido", { sufijo: "kg", valor: rec.TotalNeto ?? "" });
+  const bod = selBodeguero(rec.Bodeguero), cond = txt(rec.Conductor), placa = txt(rec.Placa);
+  const com = el("textarea", { rows: "2" }, rec.ObservacionesProveedor || "");
+  const just = el("textarea", { rows: "3", placeholder: "¿Por qué se corrige?" });
+  const btn = el("button", { class: "btn btn-verde btn-xl" }, "Guardar corrección");
+  const dif = [["orden", orden], ["liberación de Calidad", liberacion]].filter(([, x]) => x && x.Fruta !== rec.Fruta).map(([n, x]) => `${n}: ${x.Fruta}`);
+  const h = hoja(`Editar recepción #${rec.ID_1}`, [
+    dif.length ? el("p", { class: "aviso" }, `La fruta no coincide. Recepción: ${rec.Fruta} · ${dif.join(" · ")}. Al guardar, las tres quedan con la que elijas abajo.`) : null,
+    campoDe("Proveedor", prov),
+    campoDe("Fruta", fruta),
+    el("p", { class: "nota" }, "El proveedor y la fruta se corrigen también en la orden y en la liberación de Calidad."),
+    el("div", { class: "campos-3" }, [bruto.wrap, tara.wrap, neto.wrap]),
+    el("p", { class: "nota" }, "Cambia solo los totales: el detalle de pallets pesados queda como se registró."),
+    campoDe("Bodeguero", bod),
+    el("div", { class: "campos-2" }, [campoDe("Conductor", cond), campoDe("Placa", placa)]),
+    campoDe("Comentarios", com),
+    campoDe("Justificación (obligatoria)", just),
+    btn,
+  ]);
+  btn.addEventListener("click", async () => {
+    if (!prov.value.trim()) return toast("Escribe el proveedor", "err"), prov.focus();
+    if (!neto.val() || neto.val() <= 0) return toast("Escribe el neto recibido", "err"), neto.input.focus();
+    if (bruto.val() !== null && bruto.val() < neto.val()) return toast("El bruto no puede ser menor que el neto", "err"), bruto.input.focus();
+    if (just.value.trim().length < 10) return toast("Escribe la justificación", "err"), just.focus();
+    btn.disabled = true;
+    try {
+      await st.editarRecepcionCerrada(d, {
+        Proveedor: prov.value.trim().replace(/\s+/g, " "), Fruta: fruta.value, TotalBruto: bruto.val(), TotalTara: tara.val(), TotalNeto: neto.val(),
+        Bodeguero: bod.value || null, Conductor: cond.value.trim() || null, Placa: placa.value.trim() || null, ObservacionesProveedor: com.value.trim() || null,
+      }, just.value.trim());
+      await st.subirAhora();
+    } catch (e) {
+      btn.disabled = false;
+      return toast(e.message, "err");
+    }
+    h.cerrar();
+    toast("Recepción corregida: quedó la constancia");
+    setTimeout(() => location.reload(), 900);
+  });
+}
+
+// Entrada manual: fruta liberada que llegó pero no se pesó en la app.
+async function formManual(alTerminar) {
+  let xs;
+  try {
+    xs = await st.ordenesSinPesaje(30);
+  } catch (e) {
+    return toast("No se pudo leer SharePoint: " + e.message, "err");
+  }
+  if (!xs.length) return toast("No hay órdenes liberadas sin pesaje en los últimos 30 días", "err");
+  const sel = el("select", {}, [el("option", { value: "" }, "— Elige la orden —"), ...xs.map((x, i) => el("option", { value: String(i) }, `#${x.lib.ID_1} · ${(x.lib.Proveedor || "").trim()} · ${x.lib.Fruta} · liberada ${st.fmtFecha(x.lib.HoraCierre || x.lib.Created)}`))]);
+  const neto = campoNum("Neto recibido", { sufijo: "kg" });
+  const fecha = el("input", { type: "date" }), hora = el("input", { type: "time" });
+  const bod = selBodeguero("");
+  const just = el("textarea", { rows: "3", placeholder: "¿Por qué no se pesó en la app y de dónde sale este peso? (ej. ticket de balanza)" });
+  const info = el("p", { class: "nota" }, "Solo aparecen órdenes liberadas por Calidad que no tienen pallets pesados.");
+  sel.addEventListener("change", () => {
+    const x = xs[sel.value];
+    if (!x) return;
+    const f = new Date(x.lib.HoraCierre || x.lib.Created);
+    fecha.value = st.diaISO(f);
+    hora.value = f.toLocaleTimeString("en-GB", { timeZone: "America/Guayaquil", hour: "2-digit", minute: "2-digit" });
+    info.textContent = `Programado: ${st.fmtKg(x.orden.CantidadProgramada)} ${x.orden.Unidad || "KG"}.${x.orden.Fruta !== x.lib.Fruta ? ` Ojo: la orden dice ${x.orden.Fruta} y Calidad analizó ${x.lib.Fruta}; se registra lo que analizó Calidad.` : ""}`;
+  });
+  const btn = el("button", { class: "btn btn-verde btn-xl" }, "Registrar entrada manual");
+  const h = hoja("Entrada manual (sin pesaje)", [
+    campoDe("Orden", sel),
+    info,
+    neto.wrap,
+    el("div", { class: "campos-2" }, [campoDe("Fecha de llegada", fecha), campoDe("Hora", hora)]),
+    campoDe("Bodeguero", bod),
+    campoDe("Justificación (obligatoria)", just),
+    el("p", { class: "nota" }, "Queda como recepción cerrada, marcada «Entrada manual». No se envía correo al proveedor. Después asigna el lote y el número de ingreso como siempre."),
+    btn,
+  ]);
+  btn.addEventListener("click", async () => {
+    const x = xs[sel.value];
+    if (!x) return toast("Elige la orden", "err");
+    if (!neto.val() || neto.val() <= 0) return toast("Escribe el neto recibido", "err"), neto.input.focus();
+    if (!fecha.value || !hora.value) return toast("Indica fecha y hora de llegada", "err");
+    const llegada = new Date(`${fecha.value}T${hora.value}:00-05:00`);
+    const t = llegada.getTime() - new Date(x.lib.HoraCierre || x.lib.Created).getTime();
+    if (llegada > new Date()) return toast("La llegada no puede ser en el futuro", "err");
+    if (t < -86400000 || t > 30 * 86400000) return toast("La llegada está muy lejos de la liberación de Calidad: revisa la fecha", "err");
+    if (just.value.trim().length < 10) return toast("Escribe la justificación", "err"), just.focus();
+    btn.disabled = true;
+    try {
+      await st.entradaManual({ orden: x.orden, liberacion: x.lib }, { neto: neto.val(), llegada: llegada.toISOString(), bodeguero: bod.value }, just.value.trim());
+      await st.subirAhora();
+    } catch (e) {
+      btn.disabled = false;
+      return toast(e.message, "err");
+    }
+    h.cerrar();
+    toast("Entrada manual registrada");
+    alTerminar?.();
+  });
+}
 
 // Después de cerrar la recepción, Bodega asigna el lote (sugerido: L + día del año + año + número del
 // proveedor para esa fruta) y el número de ingreso (sugerido: el siguiente correlativo).
@@ -50,7 +162,10 @@ export async function lista(vista) {
         el("h1", { class: "titulo" }, "Recepciones cerradas"),
         el("p", { class: "sub" }, "Resumen de cada recepción para el registro"),
       ]),
-      dias,
+      el("div", { class: "cab-botones" }, [
+        st.esAdministrador() ? el("button", { class: "btn btn-sec", onclick: () => formManual(cargar) }, "+ Entrada manual") : null,
+        dias,
+      ]),
     ]),
     buscar,
     cont
@@ -149,6 +264,7 @@ export async function detalle(vista, id, { volver = ["#/bodega/recepciones", "�
           : rec.Lote && st.esAprobador("recepcion")
             ? el("button", { class: "btn btn-ambar", onclick: () => asignarLoteIngreso(rec, () => location.reload()) }, "✎ Cambiar lote / ingreso")
             : null,
+        st.esAdministrador() && rec.Estado === "Finalizada" ? el("button", { class: "btn btn-sec", onclick: () => editarCerrada(d) }, "✎ Editar recepción") : null,
         el("button", { class: "btn btn-azul", onclick: () => window.print() }, "🖨 Imprimir"),
       ]),
     ]),
@@ -193,7 +309,7 @@ export async function detalle(vista, id, { volver = ["#/bodega/recepciones", "�
         el("div", { class: "datos" }, [
           fila("Neto recibido", kg(rec.TotalNeto)),
           fila("Neto pesado (suma de pallets)", kg(sumNeto)),
-          fila("Bruto", kg(rec.TotalBruto ?? sumBruto)),
+          fila("Bruto", kg(rec.TotalBruto ?? (pallets.length ? sumBruto : null))),
           fila("Tara total", kg(rec.TotalTara)),
           fila("Pallets", String(pallets.length)),
           fila("Envases", String(sumEnv)),
