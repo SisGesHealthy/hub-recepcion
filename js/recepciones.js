@@ -124,6 +124,27 @@ export async function asignarLoteIngreso(rec, alTerminar) {
   const [sug, sigIng] = await Promise.all([st.sugerirLoteMP(rec), st.siguienteIngreso()]);
   const lote = el("input", { type: "text", value: rec.Lote || sug.lote, style: "text-transform:uppercase;font-size:20px;font-weight:700" });
   const ingreso = el("input", { type: "text", inputmode: "numeric", value: rec.NumeroIngreso ?? sigIng, style: "font-size:20px;font-weight:700" });
+  // N.º de ingreso ya usado en otra hoja (mismo proveedor y día = misma hoja, se permite).
+  const numIngreso = () => Number(String(ingreso.value).replace(/\D/g, ""));
+  const usadoEn = async (n) => (n ? (await st.mismaHojaFisica({ ...rec, NumeroIngreso: n })).repetidas : []);
+  const describir = (xs) => xs.map((x) => `${(x.Proveedor || "").trim() || "sin proveedor"} · ${x.Fruta || ""}${x.TotalNeto ? ` · ${st.fmtKg(x.TotalNeto)} kg` : ""} · ${st.fmtDia(st.diaISO(x.HoraLlegada))} (orden #${x.ID_1})`).join(" — ");
+  const avisoIng = el("div", { class: "aviso hidden" });
+  const revisar = async () => {
+    const n = numIngreso();
+    let txt = "";
+    try {
+      const xs = await usadoEn(n);
+      if (xs.length) txt = `⚠ El N.º ${n} ya está usado en: ${describir(xs)}. Revisa el número en la hoja física.`;
+    } catch {
+      txt = "No se pudo comprobar si el número ya está usado (sin conexión).";
+    }
+    if (n !== numIngreso()) return; // siguió escribiendo
+    avisoIng.textContent = txt;
+    avisoIng.classList.toggle("hidden", !txt);
+  };
+  let espera = null;
+  ingreso.addEventListener("input", () => (clearTimeout(espera), (espera = setTimeout(revisar, 400))));
+  revisar();
   // Ya asignado: es un CAMBIO (solo Calidad), con justificación y constancia.
   const yaAsignado = !!rec.Lote || (rec.NumeroIngreso !== null && rec.NumeroIngreso !== undefined);
   const just = el("textarea", { rows: "3", placeholder: "¿Por qué se cambia? (ej. Bodega asignó el número del proveedor equivocado)" });
@@ -132,15 +153,18 @@ export async function asignarLoteIngreso(rec, alTerminar) {
     el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Lote"), lote,
       el("small", { class: "dim" }, sug.sufijo ? `Sugerido: día ${sug.base.slice(1, 4)} del año + número ${sug.sufijo} de este proveedor para esta fruta. Revísalo.` : "Sin número anterior para este proveedor y fruta: completa el número después del guion.")]),
     el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Número de ingreso"), ingreso, el("small", { class: "dim" }, `Sugerido el siguiente: ${sigIng}`)]),
+    avisoIng,
     yaAsignado
       ? el("label", { class: "campo" }, [el("span", { class: "campo-label" }, `Justificación del cambio (obligatoria) · antes: ${rec.Lote || "—"} · ing. ${rec.NumeroIngreso ?? "—"}`), just])
       : null,
     el("button", { class: "btn btn-verde btn-xl", onclick: async () => {
-      const l = lote.value.trim().toUpperCase(), n = Number(String(ingreso.value).replace(/\D/g, ""));
+      const l = lote.value.trim().toUpperCase(), n = numIngreso();
       if (!/^L\d{5}-\d+$/.test(l) && !(await confirmar("¿Lote correcto?", `"${l}" no tiene la forma L32326-21. ¿Guardar igual?`, { si: "Sí, guardar" }))) return;
       if (!n) return toast("Falta el número de ingreso", "err");
       const cambia = yaAsignado && (l !== (rec.Lote || "") || n !== rec.NumeroIngreso);
       if (cambia && just.value.trim().length < 10) return toast("Escribe la justificación del cambio", "err"), just.focus();
+      const usados = n !== rec.NumeroIngreso ? await usadoEn(n).catch(() => []) : [];
+      if (usados.length && !(await confirmar(`El N.º ${n} ya está usado`, `Está en: ${describir(usados)}. Cada hoja física tiene un número distinto: revisa la tuya antes de guardar.`, { si: "Guardar repetido", no: "Corregir número", peligro: true }))) return ingreso.focus();
       try {
         await st.asignarLoteIngreso(rec, { lote: l, ingreso: n }, just.value.trim());
       } catch (e) {
