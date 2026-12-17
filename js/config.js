@@ -181,6 +181,15 @@ export const CONFIG = {
       Refrigerado: { min: 3, max: 7 },
       Congelado: { min: -30, max: -15 },
     },
+    // Bodegas externas a las que se sale con un traslado interno (código de la
+    // bodega en Odoo). cliente = fijo cuando la bodega es de un solo cliente.
+    destinos: [
+      { codigo: "CSG", nombre: "Consignación - UNILEVER", corto: "Unilever (consignación)", cliente: "UNILEVER ANDINA ECUADOR S.A." },
+      { codigo: "ECLA", nombre: "Almacén Guayaquil - EMERGENT COLD", corto: "Emergent Cold (Guayaquil)" },
+      { codigo: "AXLOG", nombre: "Almacén Guayaquil - AXIONLOG", corto: "Axionlog (Guayaquil)" },
+    ],
+    diasEnlace: 3, // días de diferencia para sugerir que un manual y un traslado son el mismo
+    horasEnlace: 24, // pasado esto, un manual sin traslado en Odoo se marca en rojo
     // Empaque por código de producto (valor inicial; el vigente se edita en la
     // app y se guarda en configuracion.json → empaquesDespacho):
     //   { unidad: "Cajas", contenido: 14, conservacion: "Refrigerado" }

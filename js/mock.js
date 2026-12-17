@@ -183,6 +183,13 @@ export async function sembrarDemo() {
 }
 
 // OF de ejemplo con la misma forma que data/of_produccion.json (ya descifrado).
+// Cajas de exportación con sus clientes, como salen de Odoo.
+function productosExportacionDemo() {
+  const P = ["MANGO", "SOURSOP", "NARANJILLA", "GUAVA", "BLACKBERRY", "TAMARILLO", "PASSION FRUIT", "PAPAYA", "PINEAPPLE"].map((n, i) => [`PTEXP00${i + 1}`, `${n} PULP 12 X 14 OZ`, "Caja de 12", 4.764, "PROBA LLC"]);
+  const N = [["12", "Pulpa Mango"], ["13", "Pulpa Tomate de Árbol"], ["15", "Pulpa Maracuyá"], ["17", "Pulpa Guayaba"], ["18", "Pulpa Guanabana"], ["19", "Pulpa Lulo"], ["20", "Pulpa Tamarindo"]].map(([n, t]) => [`PTEXP0${n}`, `${t} America x 250 gr (CAJAS 10 UDS)`, "Units", 0.25, "NATURANDINA AMERICA IMPORT SL"]);
+  return [...P, ...N, ["PTEXP021", "Tomate Arbol Congelado América x 500gr (Cajas de 12 uds)", "Units", 0.5, "NATURANDINA AMERICA IMPORT SL"]].map(([codigo, producto, uom_producto, peso_kg, cli]) => ({ codigo, producto, peso_kg, uom_producto, clientes: [cli] }));
+}
+
 export function ofsDemo() {
   const dia = (d) => {
     const x = new Date();
@@ -205,22 +212,54 @@ export function ofsDemo() {
       { codigo: "PTEC002", producto: "PULPA DE GUANABANA GOYA USA UNIDAD 397 g", peso_kg: 0.397, uom_producto: "Units", clientes: [] },
       { codigo: "PTEC021", producto: "TOMATE DE ARBOL ENTERO MERICA UNIDAD 500 g", peso_kg: 0.5, uom_producto: "Units", clientes: [] },
       { codigo: "PULP001", producto: "COCO RALLADO 20 KG", peso_kg: 1, uom_producto: "kg", clientes: ["UNILEVER ANDINA ECUADOR S.A."] },
+      ...productosExportacionDemo(),
+      { codigo: "PULP004", producto: "PULPA DE MORA 18 KG", peso_kg: 1, uom_producto: "kg", clientes: ["UNILEVER ANDINA ECUADOR S.A."] },
+      { codigo: "SW001", producto: "SWIRL DE MORA 20 KG", peso_kg: 1, uom_producto: "kg", clientes: ["UNILEVER ANDINA ECUADOR S.A."] },
       { codigo: "SALS009", producto: "SALSA DE ARANDANO", peso_kg: 1, uom_producto: "kg", clientes: ["KAARUFOOD CIA LTDA", "REYLACTEOS C.L."] },
     ],
-    clientes: ["KAARUFOOD CIA LTDA", "PROBA LLC", "REYLACTEOS C.L.", "UNILEVER ANDINA ECUADOR S.A."],
+    clientes: ["CHIVERIA S.A.", "DULCAFE S.A.", "ECUAJUGOS SA", "KAARUFOOD CIA LTDA", "NATURANDINA AMERICA IMPORT SL", "PROBA LLC", "PRODUCTOS OLE DEL ECUADOR", "REYLACTEOS C.L.", "UNILEVER ANDINA ECUADOR S.A."],
     despachos: despachosDemo(),
   };
 }
 
 // ---------- Check Packing (despachos de producto terminado) ----------
 
-// Pedidos de venta con la misma forma que exporta scripts/exportar_of.py
+// Demo: cuántos traslados a Unilever ya «llegaron» de Odoo (0, 1 o 2). Sirve
+// para probar qué pasa con un despacho creado a mano cuando Odoo sincroniza.
+export function syncOdooDemo(n) {
+  if (n !== undefined) localStorage.setItem("demoSyncOdoo", String(n));
+  return Number(localStorage.getItem("demoSyncOdoo") || 0);
+}
+
+// Salidas de planta con la misma forma que exporta scripts/exportar_of.py
 // (leer_despachos). Copian pedidos reales de Odoo (S00078 de Kaaru del 03/06,
 // S00305, S00300…) movidos a los días de hoy, con códigos de lote de estos días.
 export function despachosDemo() {
   const f = (h, m = 0, d = 0) => hoyA(h, m, d);
   const L = (codigo, producto, cantidad, uom, peso_kg, lotes) => ({ codigo, producto, cantidad, uom, entregado: 0, peso_kg, lotes_odoo: lotes.map(([lote, c]) => ({ lote, cantidad: c })) });
+  // T = traslado a bodega externa; los de Unilever no tienen pedido de venta.
+  const ECLA = { destino_codigo: "ECLA", entrega: "Almacén Guayaquil - EMERGENT COLD" };
+  const CSG = { destino_codigo: "CSG", entrega: "Consignación - UNILEVER", cliente: "UNILEVER ANDINA ECUADOR S.A.", orden: "", ref_cliente: "" };
+  const T = (pedido, id, x) => ({ tipo: "traslado", pedido, id, bodega: "PDT", albaranes: [pedido], estado: "Por despachar", despachado_el: "", ...x });
+  const NAT = "NATURANDINA AMERICA IMPORT SL";
+  const llegados = [
+    T("PDT/INT/00097", 9097, { ...CSG, fecha: new Date().toISOString(), estado: "Despachado", despachado_el: new Date().toISOString(), lineas: [L("PULP004", "PULPA DE MORA 18 KG", 2844, "kg", 1, [["L3432608", 2844]]), L("PULP001", "COCO RALLADO 20 KG", 4100, "kg", 1, [["L3442608", 4100]])] }),
+    T("PDT/INT/00098", 9098, { ...CSG, fecha: new Date().toISOString(), lineas: [L("SW001", "SWIRL DE MORA 20 KG", 2000, "kg", 1, [["L3452608", 2000]]), L("PULP001", "COCO RALLADO 20 KG", 1000, "kg", 1, [["L3442608", 1000]])] }),
+  ].slice(0, syncOdooDemo());
   return [
+    ...llegados,
+    T("PDT/INT/00095", 9095, { ...ECLA, cliente: NAT, orden: "S00312", ref_cliente: "26001517", fecha: f(15, 0), lineas: [
+      L("PTEXP015", "Pulpa Maracuyá America x 250 gr (CAJAS 10 UDS)", 6840, "Units", 0.25, [["L3242615", 6840]]),
+    ] }),
+    T("PDT/INT/00096", 9096, { ...ECLA, cliente: NAT, orden: "S00312", ref_cliente: "26001517", fecha: f(15, 30), borrador: true, lineas: [
+      L("PTEXP021", "Tomate Arbol Congelado América x 500gr (Cajas de 12 uds)", 3168, "Units", 0.5, [["L3322615", 3168]]),
+    ] }),
+    {
+      // Lo que falta trasladar del pedido, a más de 21 días.
+      tipo: "programado", pedido: "S00312/PEND", id: 312, orden: "S00312", destino_codigo: "", cliente: NAT, entrega: NAT, ref_cliente: "26001517", fecha: f(9, 0, 22), bodega: "PRODUCTO TERMINADO",
+      albaranes: [], estado: "Programado", despachado_el: "",
+      lineas: [L("PTEXP015", "Pulpa Maracuyá America x 250 gr (CAJAS 10 UDS)", 3420, "Units", 0.25, [])],
+    },
     {
       pedido: "S00078", id: 78, cliente: "KAARUFOOD CIA LTDA", entrega: "KAARUFOOD CIA LTDA", ref_cliente: "OC No. P05063", fecha: f(14, 0), bodega: "PRODUCTO TERMINADO",
       albaranes: ["PDT/OUT/00049"], estado: "Por despachar", despachado_el: "",
@@ -244,23 +283,13 @@ export function despachosDemo() {
       lineas: [L("FRUTP005", "FRESA PICADA 16 KG", 2880, "kg", 1, [["L3222612", 672], ["L3282612", 1712], ["L3342612", 352], ["L3382612", 144]])],
     },
     {
-      pedido: "S00300", id: 300, cliente: "NATURANDINA AMERICA IMPORT SL", entrega: "NATURANDINA AMERICA IMPORT SL", ref_cliente: "PO: 26001409", fecha: f(11, 0, 1), bodega: "PRODUCTO TERMINADO",
-      albaranes: [], estado: "Por despachar", despachado_el: "",
-      lineas: [
-        L("PTEXP015", "Pulpa Maracuyá America x 250 gr (CAJAS 10 UDS)", 6840, "Units", 0.25, [["L3242615", 6840]]),
-        L("PTEXP021", "Tomate Arbol Congelado América x 500gr (Cajas de 12 uds)", 1584, "Units", 0.5, [["L3322615", 1584]]),
-      ],
-    },
-    {
       pedido: "S00303", id: 303, cliente: "REYLACTEOS C.L.", entrega: "REYLACTEOS C.L.", ref_cliente: "OD 22614 DEL 17/11/2026", fecha: f(13, 0, 2), bodega: "PRODUCTO TERMINADO",
       albaranes: [], estado: "Por despachar", despachado_el: "",
       lineas: [L("SALS009", "SALSA DE ARANDANO", 1500, "kg", 1, [])],
     },
-    {
-      pedido: "S00257", id: 257, cliente: "PROBA LLC", entrega: "PROBA LLC", ref_cliente: "", fecha: f(15, 0, -1), bodega: "PRODUCTO TERMINADO",
-      albaranes: ["ECLA/OUT/00037"], estado: "Despachado", despachado_el: f(17, 15, -1),
-      lineas: [L("PTEXP002", "SOURSOP PULP 12 X 14 OZ", 1980, "Caja de 12", 4.764, [["HF PB 326 26", 1620], ["HF PB 331 26", 360]])],
-    },
+    T("PDT/INT/00085", 9085, { ...ECLA, cliente: "PROBA LLC", orden: "S00257", ref_cliente: "", fecha: f(17, 15, -1), estado: "Despachado", despachado_el: f(17, 15, -1), lineas: [
+      L("PTEXP002", "SOURSOP PULP 12 X 14 OZ", 1980, "Caja de 12", 4.764, [["HF PB 326 26", 1620], ["HF PB 331 26", 360]]),
+    ] }),
   ];
 }
 
@@ -291,6 +320,17 @@ export async function sembrarDespachoDemo() {
       await api.add("registros", { Title: titulo, field_1: 1, field_2: 8.1, field_9: "Edwin Tulcán", Fecha_produccion: fp, COD_Producto: p.Ordenamiento, Liberacion: "Liberado", Color: "OK", PPRODesinfeccion: "Cumple", PPROFiltrado: "N/A", PCC1Pasteurizado: "N/A", PCC2Pernos: "Cumple" });
     }
     await kv.set("demoChiveria", true);
+  }
+  // Unilever: sale por traslado, sin pedido de venta.
+  if (!(await kv.get("demoUnilever"))) {
+    const existentes = await api.items("catalogo");
+    for (const [cod, nom, lote, dias] of [["PULP004", "PULPA DE MORA 18 KG", "L3432608", 3], ["PULP001", "COCO RALLADO 20 KG", "L3442608", 2], ["SW001", "SWIRL DE MORA 20 KG", "L3452608", 1]]) {
+      const p = existentes.find((c) => c.Title === cod) || (await api.add("catalogo", { Title: cod, field_1: nom, field_2: "UNILEVER", Ordenamiento: `UNILEVER  - ${nom} - UNILEVER` }));
+      const fp = hoyA(12, 0, -dias);
+      await api.add("lotes", { Title: lote, field_2: fp, field_3: hoyA(12, 0, 180), field_4: "Programado", Producto_x002d_CODId: p.ID, Fechadeproducci_x00f3_n: fp });
+      for (const n of [1, 2]) await api.add("registros", { Title: lote, field_1: n, field_2: 10.2, field_9: "Samantha Fajardo", Fecha_produccion: fp, COD_Producto: p.Ordenamiento, Liberacion: "Liberado", Color: "OK", PPRODesinfeccion: "Cumple", PPROFiltrado: "Cumple", PCC1Pasteurizado: "Cumple", PCC2Pernos: "Cumple" });
+    }
+    await kv.set("demoUnilever", true);
   }
   if (await kv.get("demoDespachoSembrado")) return;
   const cat = [

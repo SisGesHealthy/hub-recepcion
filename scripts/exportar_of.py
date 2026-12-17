@@ -148,77 +148,215 @@ def leer_catalogo(x):
     }
 
 
-DESPACHO_DIAS_ATRAS, DESPACHO_DIAS_ADELANTE = 15, 21
-ESTADOS_PICKING_FIN = ("done", "cancel")
+# Check Packing: bodegas de Odoo que están DENTRO de planta (el resto son
+# externas: Unilever en consignación, Emergent Cold, Axionlog…) y bodegas
+# externas a las que se despacha con un traslado interno, sin albarán de salida.
+BODEGAS_PLANTA = ("PDT", "ATEMP", "BDG", "SEM")
+BODEGAS_EXTERNAS = ("CSG", "ECLA", "AXLOG")
+DESPACHO_DIAS_ATRAS, DESPACHO_DIAS_ADELANTE = 15, 45
 
 
 def leer_despachos(x):
-    """Check Packing (Bodega): pedidos de venta confirmados por fecha de entrega
-    comprometida, con sus productos y los lotes que Odoo reservó o despachó.
+    """Check Packing (Bodega): una fila por SALIDA de planta, no por pedido.
+
+      · venta: entrega directa al cliente desde planta (PDT o Almacén Temporal).
+        Clave = pedido (S00306); si el pedido sale en otra entrega otro día, esa
+        entrega va aparte con su albarán (PDT/OUT/…) como clave.
+      · traslado: traslado interno de planta a una bodega externa (Unilever en
+        consignación no tiene pedido de venta; exportación va a Emergent Cold en
+        varios camiones). Clave = el traslado (PDT/INT/…).
+      · programado: lo que falta trasladar de un pedido que sale por traslados.
+
+    No cuentan: consumo en consignación (CSG/OUT), salidas desde Guayaquil
+    (ECLA/OUT), devoluciones y pasos al Almacén Temporal.
     Las cajas/tachos NO están en Odoo: se configuran en la app."""
     hoy = dt.datetime.now(TZ).date()
     desde = hoy - dt.timedelta(days=DESPACHO_DIAS_ATRAS)
     hasta = hoy + dt.timedelta(days=DESPACHO_DIAS_ADELANTE)
     a_utc = lambda d: dt.datetime.combine(d, dt.time(0), TZ).astimezone(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    iso = lambda s: s.replace(" ", "T") + "Z" if s else ""
+    dia = lambda s: dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc).astimezone(TZ).date()
+    raiz = lambda ubic: (ubic[1] if ubic else "").split("/")[0]
+    ini, fin = a_utc(desde), a_utc(hasta + dt.timedelta(days=1))
+    bodegas = {b["code"]: b["name"] for b in x("stock.warehouse", "search_read", [], fields=["code", "name"])}
+
+    campos_pk = ["name", "state", "picking_type_code", "partner_id", "origin", "sale_id", "scheduled_date", "date_done", "location_id", "location_dest_id", "return_id", "return_ids"]
+    campos_so = ["name", "partner_id", "partner_shipping_id", "commitment_date", "client_order_ref", "order_line", "picking_ids", "warehouse_id"]
+
+    # Traslados de planta a bodega externa: abiertos programados en la ventana o
+    # hechos dentro de ella.
+    traslados = x(
+        "stock.picking", "search_read",
+        [["picking_type_code", "=", "internal"], ["state", "!=", "cancel"],
+         "|", "&", ["state", "!=", "done"], "&", ["scheduled_date", ">=", ini], ["scheduled_date", "<", fin],
+         "&", ["state", "=", "done"], ["date_done", ">=", ini]],
+        fields=campos_pk, order="scheduled_date",
+    )
+    es_envio = lambda p: raiz(p["location_id"]) in BODEGAS_PLANTA and raiz(p["location_dest_id"]) in BODEGAS_EXTERNAS
+    traslados = [p for p in traslados if es_envio(p)]
+
     pedidos = x(
         "sale.order", "search_read",
-        [["state", "in", ["sale", "done"]], ["commitment_date", ">=", a_utc(desde)], ["commitment_date", "<", a_utc(hasta + dt.timedelta(days=1))]],
-        fields=["name", "partner_id", "partner_shipping_id", "commitment_date", "client_order_ref", "order_line", "picking_ids", "warehouse_id"],
-        order="commitment_date",
+        [["state", "in", ["sale", "done"]],
+         "|", "&", ["commitment_date", ">=", ini], ["commitment_date", "<", fin],
+         ["id", "in", list({p["sale_id"][0] for p in traslados if p["sale_id"]})]],
+        fields=campos_so, order="commitment_date",
     )
+    por_so = {p["id"]: p for p in pedidos}
+    pickings = {p["id"]: p for p in x("stock.picking", "read", list({i for p in pedidos for i in p["picking_ids"]}), fields=campos_pk)} if pedidos else {}
+    pickings.update({p["id"]: p for p in traslados})
+
+    movs = x("stock.move", "search_read", [["picking_id", "in", list(pickings)], ["state", "!=", "cancel"]],
+             fields=["picking_id", "product_id", "product_uom_qty", "quantity", "product_uom"], order="picking_id, sequence, id") if pickings else []
     lineas = x("sale.order.line", "read", [l for p in pedidos for l in p["order_line"]],
                fields=["order_id", "product_id", "product_uom_qty", "product_uom", "qty_delivered", "display_type"]) if pedidos else []
-    prod_ids = list({l["product_id"][0] for l in lineas if l.get("product_id")})
-    prods = {p["id"]: p for p in x("product.product", "read", prod_ids, fields=["default_code", "name", "weight", "type"])} if prod_ids else {}
-    pickings = {p["id"]: p for p in x("stock.picking", "read", [i for p in pedidos for i in p["picking_ids"]],
-                                       fields=["name", "state", "picking_type_code", "date_done"])} if pedidos else {}
-    # Lotes por pedido y producto: los de la salida al cliente si existe; si no,
-    # los de cualquier movimiento del pedido (preparación / reserva).
     mls = x("stock.move.line", "search_read", [["picking_id", "in", list(pickings)], ["lot_id", "!=", False]],
             fields=["picking_id", "product_id", "lot_id", "quantity"]) if pickings else []
+    prod_ids = list({l["product_id"][0] for l in [*lineas, *movs] if l.get("product_id")})
+    prods = {p["id"]: p for p in x("product.product", "read", prod_ids, fields=["default_code", "name", "weight", "type"])} if prod_ids else {}
+
+    def lotes_de(ids, prod_id):
+        out = {}
+        for m in mls:
+            if m["picking_id"][0] in ids and m["product_id"][0] == prod_id:
+                out[m["lot_id"][1]] = out.get(m["lot_id"][1], 0) + m["quantity"]
+        return [{"lote": k, "cantidad": v} for k, v in out.items()]
+
+    def linea(prod, cantidad, uom, entregado, lotes):
+        pr = prods.get(prod[0], {})
+        return {
+            "codigo": pr.get("default_code") or "", "producto": pr.get("name") or prod[1],
+            "cantidad": cantidad, "uom": uom[1] if uom else "", "entregado": entregado,
+            "peso_kg": pr.get("weight") or 0, "lotes_odoo": lotes,
+        }
+
+    def lineas_de_albaran(p):
+        """Productos de un albarán: lo pedido si está abierto, lo movido si ya se hizo."""
+        tot = {}
+        for m in movs:
+            if m["picking_id"][0] != p["id"]:
+                continue
+            t = tot.setdefault(m["product_id"][0], {"prod": m["product_id"], "uom": m["product_uom"], "n": 0})
+            t["n"] += m["quantity"] if p["state"] == "done" else m["product_uom_qty"]
+        return [linea(t["prod"], t["n"], t["uom"], t["n"] if p["state"] == "done" else 0, lotes_de({p["id"]}, i)) for i, t in tot.items() if t["n"]]
+
+    def devuelto(p):
+        """Traslado que se devolvió completo (se hizo mal y se repitió): no cuenta."""
+        if p["state"] != "done" or not p["return_ids"]:
+            return False
+        env, dev = {}, {}
+        for m in movs:
+            if m["picking_id"][0] == p["id"]:
+                env[m["product_id"][0]] = env.get(m["product_id"][0], 0) + m["quantity"]
+        for m in x("stock.move", "search_read", [["picking_id", "in", p["return_ids"]], ["state", "=", "done"]], fields=["product_id", "quantity"]):
+            dev[m["product_id"][0]] = dev.get(m["product_id"][0], 0) + m["quantity"]
+        return bool(env) and all(dev.get(k, 0) >= v for k, v in env.items())
+
+    def fila(**k):
+        base = {"tipo": "venta", "orden": "", "destino_codigo": "", "cliente": "", "entrega": "", "ref_cliente": "", "bodega": "", "albaranes": [], "estado": "Por despachar", "despachado_el": "", "lineas": []}
+        return {**base, **k}
+
+    ref_so = lambda so: (so.get("client_order_ref") or "") if so else ""
     out = []
-    for p in pedidos:
-        salidas = [pickings[i] for i in p["picking_ids"] if i in pickings and pickings[i]["picking_type_code"] == "outgoing" and pickings[i]["state"] != "cancel"]
-        ids_ped = set(p["picking_ids"])
-        ids_sal = {s["id"] for s in salidas}
-        items = []
-        for l in lineas:
-            if l["order_id"][0] != p["id"] or l.get("display_type") or not l.get("product_id"):
-                continue
-            pr = prods.get(l["product_id"][0], {})
-            if pr.get("type") == "service":
-                continue
-            lotes = {}
-            propias = [m for m in mls if m["picking_id"][0] in ids_ped and m["product_id"][0] == l["product_id"][0]]
-            de_salida = [m for m in propias if m["picking_id"][0] in ids_sal]
-            for m in de_salida or [m for m in propias if m["picking_id"][0] == max(m2["picking_id"][0] for m2 in propias)]:
-                lotes[m["lot_id"][1]] = lotes.get(m["lot_id"][1], 0) + m["quantity"]
-            items.append({
-                "codigo": pr.get("default_code") or "",
-                "producto": pr.get("name") or l["product_id"][1],
-                "cantidad": l["product_uom_qty"],
-                "uom": l["product_uom"][1] if l.get("product_uom") else "",
-                "entregado": l.get("qty_delivered") or 0,
-                "peso_kg": pr.get("weight") or 0,
-                "lotes_odoo": [{"lote": k, "cantidad": v} for k, v in lotes.items()],
-            })
+
+    # 1 · traslados a bodegas externas
+    vivos = [p for p in pickings.values() if p["picking_type_code"] == "internal" and p["state"] != "cancel" and es_envio(p) and not devuelto(p)]
+    en_ventana = {p["id"] for p in traslados}
+    for p in sorted(vivos, key=lambda q: (q["date_done"] or q["scheduled_date"], q["id"])):
+        if p["id"] not in en_ventana:
+            continue
+        items = lineas_de_albaran(p)
         if not items:
             continue
-        despachado = bool(salidas) and all(s["state"] == "done" for s in salidas)
-        out.append({
-            "pedido": p["name"],
-            "id": p["id"],
-            "cliente": p["partner_id"][1] if p["partner_id"] else "",
-            "entrega": p["partner_shipping_id"][1] if p.get("partner_shipping_id") else "",
-            "ref_cliente": p.get("client_order_ref") or "",
-            "fecha": p["commitment_date"].replace(" ", "T") + "Z",
-            "bodega": p["warehouse_id"][1] if p.get("warehouse_id") else "",
-            "albaranes": [s["name"] for s in salidas],
-            "estado": "Despachado" if despachado else "Por despachar",
-            "despachado_el": max((s["date_done"] for s in salidas if s.get("date_done")), default="").replace(" ", "T") + ("Z" if despachado else ""),
-            "lineas": items,
-        })
-    return out
+        so = por_so.get(p["sale_id"][0]) if p["sale_id"] else None
+        cod = raiz(p["location_dest_id"])
+        hecho = p["state"] == "done"
+        origen = p["origin"] if p["origin"] and not (so and p["origin"] == so["name"]) and not str(p["origin"]).startswith("Devoluci") else ""
+        out.append(fila(
+            tipo="traslado", pedido=p["name"], id=p["id"], orden=so["name"] if so else "",
+            destino_codigo=cod, entrega=bodegas.get(cod, cod),
+            cliente=(p["partner_id"] or (so or {}).get("partner_id") or [0, bodegas.get(cod, cod)])[1],
+            ref_cliente=ref_so(so) or origen,
+            fecha=iso(p["date_done"] if hecho else p["scheduled_date"]), bodega=raiz(p["location_id"]), albaranes=[p["name"]],
+            estado="Despachado" if hecho else "Por despachar", borrador=p["state"] == "draft",
+            despachado_el=iso(p["date_done"]) if hecho else "", lineas=items,
+        ))
+
+    # 2 · pedidos de venta
+    for so in pedidos:
+        suyos = [pickings[i] for i in so["picking_ids"] if i in pickings and pickings[i]["state"] != "cancel"]
+        salidas = sorted((s for s in suyos if s["picking_type_code"] == "outgoing"), key=lambda s: (s["date_done"] or "9", s["id"]))
+        de_planta = [s for s in salidas if raiz(s["location_id"]) in BODEGAS_PLANTA]
+        envios = [t for t in vivos if t["sale_id"] and t["sale_id"][0] == so["id"]]
+        if not so["commitment_date"] or not (ini <= so["commitment_date"] < fin):
+            continue
+        sol = [l for l in lineas if l["order_id"][0] == so["id"] and not l.get("display_type") and l.get("product_id") and prods.get(l["product_id"][0], {}).get("type") != "service"]
+        comun = dict(
+            id=so["id"], orden=so["name"], cliente=so["partner_id"][1] if so["partner_id"] else "",
+            entrega=so["partner_shipping_id"][1] if so.get("partner_shipping_id") else "", ref_cliente=ref_so(so),
+            bodega=so["warehouse_id"][1] if so.get("warehouse_id") else "",
+        )
+        if envios and not de_planta:
+            # Sale por traslados: si ya se entregó no falta nada; si no, se muestra
+            # lo que todavía no tiene traslado.
+            if salidas and all(s["state"] == "done" for s in salidas):
+                continue
+            puesto = {}
+            for m in movs:
+                if m["picking_id"][0] in {t["id"] for t in envios}:
+                    puesto[m["product_id"][0]] = puesto.get(m["product_id"][0], 0) + max(m["quantity"], m["product_uom_qty"])
+            items = []
+            for l in sol:
+                usa = min(puesto.get(l["product_id"][0], 0), l["product_uom_qty"])
+                puesto[l["product_id"][0]] = puesto.get(l["product_id"][0], 0) - usa
+                if l["product_uom_qty"] - usa > 0:
+                    items.append(linea(l["product_id"], l["product_uom_qty"] - usa, l["product_uom"], 0, []))
+            if items:
+                out.append(fila(**comun, tipo="programado", pedido=so["name"] + "/PEND", fecha=iso(so["commitment_date"]), lineas=items, estado="Programado",
+                                traslados=[t["name"] for t in envios]))
+            continue
+        if not de_planta and (salidas or not any(b["name"] == comun["bodega"] for b in ({"name": bodegas.get(c)} for c in BODEGAS_PLANTA))):
+            continue  # consignación o venta desde una bodega externa: no sale de planta
+        # Entregas de planta: las del mismo día van juntas; otra entrega en otro
+        # día (o pendiente cuando la primera ya salió) es otro camión.
+        grupos = []
+        for s in de_planta:
+            d = dia(s["date_done"]) if s["state"] == "done" else None
+            if grupos and grupos[-1][0] == d:
+                grupos[-1][1].append(s)
+            else:
+                grupos.append((d, [s]))
+        if len(grupos) <= 1:
+            ids_sal = {s["id"] for s in de_planta}
+            propias = [m for m in mls if m["picking_id"][0] in {s["id"] for s in suyos}]
+            items = []
+            for l in sol:
+                pid = l["product_id"][0]
+                cand = [m["picking_id"][0] for m in propias if m["product_id"][0] == pid]
+                # Lotes de la salida; si aún no hay, los del último movimiento del pedido.
+                ids = ids_sal if any(c in ids_sal for c in cand) else {max(cand)} if cand else set()
+                items.append(linea(l["product_id"], l["product_uom_qty"], l["product_uom"], l.get("qty_delivered") or 0, lotes_de(ids, pid)))
+            if not items:
+                continue
+            hecho = bool(de_planta) and all(s["state"] == "done" for s in de_planta)
+            out.append(fila(**comun, pedido=so["name"], fecha=iso(so["commitment_date"]), albaranes=[s["name"] for s in de_planta],
+                            estado="Despachado" if hecho else "Por despachar", lineas=items,
+                            despachado_el=iso(max(s["date_done"] for s in de_planta)) if hecho else ""))
+            continue
+        for n, (d, ss) in enumerate(grupos):
+            items = {}
+            for s in ss:
+                for l in lineas_de_albaran(s):
+                    if l["codigo"] in items:
+                        items[l["codigo"]]["cantidad"] += l["cantidad"]
+                        items[l["codigo"]]["lotes_odoo"] += l["lotes_odoo"]
+                    else:
+                        items[l["codigo"]] = l
+            hecho = d is not None
+            out.append(fila(**comun, pedido=so["name"] if n == 0 else ss[0]["name"], fecha=iso(so["commitment_date"] if n == 0 else (ss[0]["date_done"] if hecho else ss[0]["scheduled_date"])),
+                            albaranes=[s["name"] for s in ss], estado="Despachado" if hecho else "Por despachar", lineas=list(items.values()),
+                            despachado_el=iso(max(s["date_done"] for s in ss)) if hecho else "", entrega_n=n + 1))
+    return sorted(out, key=lambda d: d["fecha"])
 
 
 def cifrar(datos: dict, clave_b64: str) -> dict:

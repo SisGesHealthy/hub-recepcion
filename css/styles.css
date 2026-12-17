@@ -1029,3 +1029,52 @@ a.control-fila { color: inherit; text-decoration: none; }
 .hf-cont { text-align: center; }
 .hf-cont > div { height: 34px; border-bottom: 1.5px solid #333; }
 .hf-cont small { display: block; margin: 4px 0 8px; font-size: 11px; }
+
+/* Check Packing: despachos manuales y enlace con Odoo */
+.cp-destino { font-weight: 500; color: var(--dim); font-size: 14px; }
+.cp-chip-prog, .cp-chip-dif { display: inline-block; margin-left: 6px; padding: 2px 8px; font-size: 12px; }
+.cp-chip-prog { background: var(--warn-bg); color: var(--ambar); border-color: transparent; }
+.cp-chip-dif { background: var(--err-bg); color: var(--rojo); border-color: transparent; }
+.cp-porenlazar { margin-bottom: 12px; }
+.cp-porenlazar .orden { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.cp-enlace { border: 1px solid var(--border); border-left: 5px solid var(--azul); border-radius: 0 0 12px 12px; padding: 4px 14px; background: var(--card); }
+.cp-sec .cp-enlace { border-radius: 12px; }
+.cp-enlace.tarde { border-left-color: var(--rojo); }
+.cp-sug { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 0; }
+.cp-sug + .cp-sug { border-top: 1px dashed var(--border); }
+.cp-sug > div:first-child, .cp-sug > span { flex: 1 1 260px; }
+.cp-sug small { display: block; color: var(--dim); }
+.cp-sug-btn { display: flex; gap: 8px; }
+.cp-espera { color: var(--dim); font-size: 14px; }
+.cp-otro-tras { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.cp-fichas { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-top: 10px; }
+.cp-ficha { border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.cp-ficha strong { font-size: 18px; }
+.cp-ficha small { color: var(--dim); }
+.cp-ficha .btn { margin-top: auto; }
+.cp-dif-lote td { color: var(--dim); font-size: 13px; }
+.cp-dif-lote td:first-child { padding-left: 24px; }
+.cp-demo-sync { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border: 1px dashed #b9c9e2; border-radius: 12px; background: #f3f6fb; }
+.cp-anulado { font-weight: 700; }
+.cp-elegir label.cp-lote { cursor: pointer; }
+.cp-elegir label.cp-lote input { width: 26px; height: 26px; flex: none; }
+.cp-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 8px 0 14px; }
+.cp-tile { position: relative; text-align: left; border: 2px solid var(--border); background: var(--card); border-radius: 12px; padding: 12px; min-height: 76px; display: flex; flex-direction: column; gap: 4px; font: inherit; cursor: pointer; color: inherit; }
+.cp-tile b { font-size: 15px; color: var(--brand-700); }
+.cp-tile span { font-size: 13px; line-height: 1.25; }
+.cp-tile.sel { border-color: var(--verde); background: var(--ok-bg); }
+.cp-tile.sel::after { content: "✓"; position: absolute; top: 8px; right: 10px; width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 50%; background: var(--verde); color: #fff; font-weight: 800; }
+.cp-barra { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 -4px 16px rgba(0, 0, 0, .08); }
+.cp-barra-txt { flex: 1 1 220px; display: flex; flex-direction: column; }
+.cp-barra-txt small { color: var(--dim); }
+.cp-barra .btn[disabled] { opacity: .5; }
+.cp-pasos-fila { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 2px 8px; }
+.cp-paso { flex: none; border: 1px solid var(--border); background: var(--card); border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; color: var(--dim); }
+.cp-paso.ok { color: var(--verde); background: var(--ok-bg); border-color: transparent; }
+.cp-paso.falta, .cp-paso.excede { color: var(--rojo); background: var(--err-bg); border-color: transparent; }
+.cp-paso.act { box-shadow: 0 0 0 2px var(--azul); }
+.cp-paso-prod { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0 10px; }
+.cp-paso-prod small { display: block; color: var(--dim); }
+.cp-paso-prod strong { font-size: 18px; }
+.cp-elegida { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 12px; margin-bottom: 6px; border-radius: 10px; background: var(--ok-bg); }
+.cp-pie { position: sticky; bottom: 0; background: var(--card); padding-top: 10px; }
