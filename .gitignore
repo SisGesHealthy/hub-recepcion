@@ -4,3 +4,6 @@ __pycache__/
 data/historial_mp.json
 data/sufijos_lote_mp.json
 data/historial_paradas.json
+
+# Datos de prueba de la toma fisica (sin cifrar): solo local
+inventario/demo.json

@@ -36,11 +36,23 @@ jobs:
           OF_KEY:    ${{ secrets.OF_KEY }}
         run: python scripts/exportar_of.py
 
+      # Toma física de inventario (inventario/): si falla, las OF siguen saliendo.
+      - name: Exportar inventario de Odoo (cifrado)
+        continue-on-error: true
+        env:
+          ODOO_URL:  ${{ secrets.ODOO_URL }}
+          ODOO_DB:   ${{ secrets.ODOO_DB }}
+          ODOO_USER: ${{ secrets.ODOO_USER }}
+          ODOO_PASS: ${{ secrets.ODOO_PASS }}
+          OF_KEY:    ${{ secrets.OF_KEY }}
+        run: python scripts/exportar_inventario.py
+
       - name: Publicar
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/of_produccion.json data/operadores.json
+          [ -f data/inventario.json ] && git add data/inventario.json
           git diff --cached --quiet && exit 0
           git commit -m "datos: OF de producción $(TZ=America/Guayaquil date '+%d/%m %H:%M')"
           git push
