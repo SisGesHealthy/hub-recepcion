@@ -1093,6 +1093,16 @@ export async function detalleRecepcion(id) {
   return { rec, orden: ordenes[0] || null, liberacion: libs[0] || null, liberaciones: libs, pallets: enRango, pendiente };
 }
 
+// Otras recepciones con el mismo número de ingreso (hoja física «Recepción de
+// fruta»). Mismo proveedor y día = otra línea de la misma hoja; si no, el
+// número está repetido.
+export async function mismaHojaFisica(rec) {
+  if (rec.NumeroIngreso === null || rec.NumeroIngreso === undefined) return { lineas: [], repetidas: [] };
+  const xs = (await api.items("recepciones", { where: [["NumeroIngreso", "eq", rec.NumeroIngreso]], orderby: "ID asc", top: 10 })).filter((r) => r.ID !== rec.ID);
+  const misma = (r) => norm(r.Proveedor) === norm(rec.Proveedor) && diaISO(r.HoraLlegada) === diaISO(rec.HoraLlegada);
+  return { lineas: xs.filter(misma), repetidas: xs.filter((r) => !misma(r)) };
+}
+
 // ---- correcciones de Sistemas sobre recepciones cerradas ----
 // Edita una recepción finalizada. La fruta y el proveedor se corrigen también
 // en la orden y en la liberación, para que las tres digan lo mismo. No reenvía

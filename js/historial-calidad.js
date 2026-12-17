@@ -8,8 +8,12 @@ import { CONFIG } from "./config.js";
 import { toast, vacio, hoja, campoNum } from "./ui.js";
 import { btnSolicitudes } from "./solicitudes.js";
 
+const ingresos = (f) => [...new Set(f.recepciones.map((r) => r.NumeroIngreso).filter((x) => x !== null && x !== undefined))].join(", ");
+
 const COLS = [
   ["Fecha liberación", (f) => st.fmtFecha(f.lib.HoraCierre || f.lib.Created)],
+  ["N.º hoja", (f) => ingresos(f)],
+  ["Lote", (f) => [...new Set(f.recepciones.map((r) => r.Lote).filter(Boolean))].join(", ")],
   ["Orden", (f) => f.lib.ID_1],
   ["Proveedor", (f) => (f.lib.Proveedor || "").trim()],
   ["Fruta", (f) => f.lib.Fruta],
@@ -36,7 +40,7 @@ const COLS = [
 export async function render(vista) {
   const dias = el("select", { class: "dias", id: "hist-dias" }, [["7", "Últimos 7 días"], ["30", "Últimos 30 días"], ["90", "Últimos 90 días"]].map(([v, t]) => el("option", { value: v, ...(v === "30" ? { selected: "" } : {}) }, t)));
   const estado = el("select", { class: "dias", id: "hist-estado" }, [["", "Liberadas y rechazadas"], ["Liberado", "Solo liberadas"], ["Rechazado", "Solo rechazadas"]].map(([v, t]) => el("option", { value: v }, t)));
-  const buscar = el("input", { type: "search", id: "hist-buscar", class: "obs buscar", placeholder: "Buscar proveedor, fruta, orden o placa…" });
+  const buscar = el("input", { type: "search", id: "hist-buscar", class: "obs buscar", placeholder: "Buscar N.º de hoja, lote, proveedor, fruta, orden o placa…" });
   const resumen = el("div", { class: "hist-resumen" });
   const cont = el("div", { class: "reporte-wrap" });
   let filas = [];
@@ -95,8 +99,11 @@ export async function render(vista) {
   const pintar = () => {
     const q = st.norm(buscar.value);
     visibles = filas.filter(
-      (f) => (!estado.value || f.lib.Estado === estado.value) && (!q || st.norm(`${f.lib.Proveedor} ${f.lib.Fruta} ${f.lib.ID_1} ${f.placa} ${f.lib.Operario}`).includes(q))
+      (f) => (!estado.value || f.lib.Estado === estado.value) && (!q || st.norm(`${f.lib.Proveedor} ${f.lib.Fruta} ${f.lib.ID_1} ${f.placa} ${f.lib.Operario} ${ingresos(f)} ${f.recepciones.map((r) => r.Lote || "").join(" ")}`).includes(q))
     );
+    // Orden del talonario, para pasar de hoja en hoja desde el resumen.
+    const hojas = new Map(visibles.flatMap((f) => f.recepciones.filter((r) => r.Estado === "Finalizada" && r.NumeroIngreso != null)).map((r) => [r.ID, [r.ID, r.NumeroIngreso]]));
+    sessionStorage.setItem("hub-recepcion:hojas", JSON.stringify([...hojas.values()].sort((a, b) => a[1] - b[1] || a[0] - b[0])));
     const lib = visibles.filter((f) => f.lib.Estado === "Liberado");
     const rech = visibles.filter((f) => f.lib.Estado === "Rechazado");
     const recibidas = lib.filter((f) => f.estadoRecepcion === "Recibida");

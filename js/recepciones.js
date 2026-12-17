@@ -209,6 +209,112 @@ export async function lista(vista) {
   cargar();
 }
 
+// Misma disposición que la hoja física «Recepción de fruta», para cotejar
+// casillero por casillero. Lo que la app no registra queda sombreado.
+function hojaFisica({ rec, orden, liberacion: lib, pallets }) {
+  const kg = (n) => (n === null || n === undefined ? "" : st.fmtKg(n));
+  const dia = (x) => (x ? st.fmtDia(st.diaISO(x)) : "");
+  const tinta = (v, cls = "") => el("span", { class: `hf-tinta ${cls}` }, v === null || v === undefined ? "" : String(v));
+  const linea = (k, v) => el("div", { class: "hf-linea" }, [el("span", {}, k), tinta(v)]);
+  const casilla = (t, x) => el("div", { class: "hf-casilla" }, [el("span", {}, t), el("i", {}, x ? "X" : "")]);
+  const filaFruta = (r) => {
+    const m = (r.Fruta || "").match(/^(.*?)[\s-]*(MP\d+)\s*$/i);
+    return el("tr", {}, [m ? m[2].toUpperCase() : "", m ? m[1] : r.Fruta, kg(r.TotalNeto), "Kg", r.Lote].map((v) => el("td", {}, tinta(v))).concat([el("td", { class: "hf-no" }), el("td", { class: "hf-no" })]));
+  };
+  const envases = pallets.reduce((a, p) => a + (+p.envases || 0), 0);
+  const tabla = el("table", { class: "hf-tabla" }, [
+    el("colgroup", {}, [12, 34, 14, 9, 13, 7, 11].map((w) => el("col", { style: `width:${w}%` }))),
+    el("thead", {}, el("tr", {}, ["CÓDIGO", "FRUTA", "CANTIDAD", "UNIDAD", "LOTE", "ENVASES", "ALMACENAMIENTO"].map((x) => el("th", {}, x)))),
+  ]);
+  const cuerpo = el("tbody", {});
+  const pintar = (otras) => {
+    clear(cuerpo);
+    const filas = [rec, ...otras];
+    cuerpo.append(...filas.map(filaFruta), ...Array.from({ length: Math.max(0, 4 - filas.length) }, () => el("tr", {}, Array.from({ length: 7 }, () => el("td", {}, "")))));
+  };
+  pintar([]);
+  tabla.append(cuerpo);
+  const aviso = el("div", { class: "hf-aviso hidden" });
+  st.mismaHojaFisica(rec).then(({ lineas, repetidas }) => {
+    if (lineas.length) pintar(lineas);
+    if (!repetidas.length) return;
+    aviso.classList.remove("hidden");
+    aviso.textContent = `⚠ El N.º ${rec.NumeroIngreso} también está en: ${repetidas.map((r) => `${(r.Proveedor || "").trim() || "sin proveedor"} · ${r.Fruta || ""}${r.TotalNeto ? ` · ${kg(r.TotalNeto)} kg` : ""} · ${dia(r.HoraLlegada)}`).join(" — ")}. Verifica con la hoja física cuál es el correcto.`;
+  }).catch(() => {});
+  const prog = orden?.CantidadProgramada;
+  return el("article", { class: "hoja-fisica" }, [
+    aviso,
+    el("div", { class: "hf-scroll" }, el("div", { class: "hf-papel" }, [
+      el("header", { class: "hf-cab" }, [
+        el("img", { src: "icons/logo.png", alt: "Healthy Food" }),
+        el("div", { class: "hf-emp" }, [el("b", {}, "HEALTHY FOOD MARCALMAN ECUADOR S.A.S"), el("small", {}, "Pifo, Pintag Km 4,8 E 36-21 Autopista E35 · Quito-Ecuador"), el("small", {}, `Orden #${rec.ID_1} en la app`)]),
+        el("div", { class: "hf-num" }, [el("b", {}, "RECEPCIÓN DE FRUTA"), el("span", {}, rec.NumeroIngreso != null ? `Nº ${String(rec.NumeroIngreso).padStart(7, "0")}` : "Nº sin asignar")]),
+      ]),
+      el("div", { class: "hf-datos" }, [
+        el("div", {}, [linea("PROVEEDOR:", (rec.Proveedor || "").trim()), linea("FECHA:", dia(rec.HoraLlegada)), linea("HORA PROGRAMADA:", orden?.FechaProgramada ? st.fmtHora(orden.FechaProgramada) : ""), linea("HORA LLEGADA:", st.fmtHora(rec.HoraLlegada))]),
+        el("div", {}, [el("div", { class: "hf-linea" }, [el("span", {}, "CIUDAD:"), el("span", { class: "hf-tinta hf-no" })]), linea("PLACA:", rec.Placa), linea("CONDUCTOR:", rec.Conductor)]),
+      ]),
+      tabla,
+      el("div", { class: "hf-pie" }, [
+        el("section", {}, [
+          el("h3", {}, "BODEGA"),
+          el("div", { class: "hf-env" }, [
+            el("span", {}, "# ENVASES"), tinta(envases || ""),
+            el("span", {}, "HEALTHY"), el("span", { class: "hf-tinta hf-no" }),
+            el("span", {}, "PROVEEDOR"), el("span", { class: "hf-tinta hf-no" }),
+          ]),
+        ]),
+        el("section", {}, [
+          el("h3", {}, "ASEGURAMIENTO DE CALIDAD"),
+          el("div", { class: "hf-cal" }, [
+            el("div", {}, [el("small", {}, "CUMPLE CARACTERÍSTICAS"), casilla("SI", lib?.Estado === "Liberado"), casilla("NO", lib?.Estado === "Rechazado")]),
+            el("div", { class: "hf-no" }, [el("small", {}, "ETIQUETADO"), casilla("SI"), casilla("NO")]),
+          ]),
+        ]),
+        el("section", {}, [
+          el("h3", {}, "COMPRAS"),
+          el("div", { class: "hf-com" }, [
+            el("span", {}, "Cumple precio"), el("span", { class: "hf-tinta hf-no" }),
+            el("span", {}, "Cumple cantidad"), tinta(prog != null ? `${kg(rec.TotalNeto)} de ${kg(prog)}` : ""),
+            el("span", {}, "Cumple fecha de entrega"), tinta(orden?.FechaProgramada ? `prog. ${dia(orden.FechaProgramada)}` : ""),
+            el("span", {}, "N° OC"), el("span", { class: "hf-tinta hf-no" }),
+          ]),
+        ]),
+      ]),
+      el("div", { class: "hf-firmas" }, [
+        ...[rec.Bodeguero, lib?.Operario].map((n) => el("div", {}, [el("div", { class: "hf-espacio" }, tinta(n)), el("small", {}, "FIRMA AUTORIZADA")])),
+        el("div", {}, [el("div", { class: "hf-espacio hf-no" }), el("small", {}, "FIRMA AUTORIZADA")]),
+      ]),
+      el("div", { class: "hf-obs" }, [
+        el("span", {}, "OBSERVACIONES:"),
+        el("div", { class: "hf-renglones" }, tinta(rec.ObservacionesProveedor)),
+        el("div", { class: "hf-cont" }, [el("div", { class: "hf-no" }), el("small", {}, "FIRMA CONTABILIDAD"), el("small", {}, "FECHA:")]),
+      ]),
+      el("p", { class: "hf-nota" }, "Los casilleros sombreados no se registran en la app: revísalos solo en la hoja física."),
+    ])),
+  ]);
+}
+
+// Vista elegida (hoja física / detalle) y paso a la hoja anterior o siguiente.
+function barraHoja(id, hoja, doc, porDefecto, ver) {
+  const clave = "hub-recepcion:vistaRecepcion";
+  const btns = [["hoja", "📄 Hoja física"], ["detalle", "📋 Detalle completo"]].map(([v, t]) => [v, el("button", { type: "button", class: "btn", onclick: () => (localStorage.setItem(clave, v), mostrar(v)) }, t)]);
+  const mostrar = (v) => {
+    hoja.classList.toggle("hidden", v !== "hoja");
+    doc.classList.toggle("hidden", v === "hoja");
+    for (const [k, b] of btns) b.className = `btn btn-mini ${k === v ? "btn-verde" : "btn-sec"}`;
+  };
+  mostrar(localStorage.getItem(clave) || porDefecto);
+  let hojas = [];
+  if (ver) try { hojas = JSON.parse(sessionStorage.getItem("hub-recepcion:hojas") || "[]"); } catch {}
+  const i = hojas.findIndex(([x]) => x === id);
+  const ir = (h, t) => (h ? el("a", { class: "btn btn-sec btn-mini", href: `${ver}${h[0]}` }, t(h[1])) : null);
+  return el("div", { class: "no-print hf-barra" }, [
+    el("div", { class: "fila-botones izq" }, btns.map(([, b]) => b)),
+    i < 0 ? null : el("div", { class: "fila-botones izq" }, [ir(hojas[i - 1], (n) => `← Nº ${n}`), el("span", { class: "dim" }, `${i + 1} de ${hojas.length}`), ir(hojas[i + 1], (n) => `Nº ${n} →`)]),
+  ]);
+}
+
 export async function detalle(vista, id, { volver = ["#/bodega/recepciones", "← Recepciones cerradas"], reenviar = true } = {}) {
   vista.appendChild(el("div", { class: "cargando" }, "Cargando resumen…"));
   let d;
@@ -246,6 +352,8 @@ export async function detalle(vista, id, { volver = ["#/bodega/recepciones", "�
   });
   const libEstado = lib ? lib.Estado : orden?.Estado_calidad || "Sin liberación registrada";
 
+  const hojaF = hojaFisica(d);
+  const doc = el("article", { class: "resumen-doc" });
   vista.append(
     el("div", { class: "no-print acciones-resumen" }, [
       el("a", { href: volver[0], class: "volver" }, volver[1]),
@@ -268,7 +376,12 @@ export async function detalle(vista, id, { volver = ["#/bodega/recepciones", "�
         el("button", { class: "btn btn-azul", onclick: () => window.print() }, "🖨 Imprimir"),
       ]),
     ]),
-    el("article", { class: "resumen-doc" }, [
+    barraHoja(rec.ID, hojaF, doc, reenviar ? "detalle" : "hoja", reenviar ? null : "#/calidad/ver/"),
+    hojaF,
+    doc
+  );
+  doc.append(
+    ...[
       el("header", { class: "doc-cab" }, [
         el("img", { src: "icons/logo.png", alt: "Healthy Food" }),
         el("div", {}, [el("h1", {}, "Resumen de recepción de fruta"), el("span", {}, `Orden #${rec.ID_1} · ${rec.Title || ""}`)]),
@@ -344,6 +457,6 @@ export async function detalle(vista, id, { volver = ["#/bodega/recepciones", "�
         rec.FirmaProveedor ? imagen({ remota: { lista: "recepciones", id: rec.ID, valor: rec.FirmaProveedor } }, "firma-img") : el("p", {}, "Sin firma"),
       ]),
       reenviar ? el("section", { class: "doc-sec no-print" }, [el("h2", {}, "Correo"), envio]) : null,
-    ])
+    ].filter(Boolean)
   );
 }
