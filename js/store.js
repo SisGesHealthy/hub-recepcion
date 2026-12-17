@@ -1937,6 +1937,26 @@ export function etiquetaParada(r, numRep, dia = 1, numEncime = null) {
   return r.Repeticion ? `${base}-C${numRep || 1}` : base;
 }
 
+// Cambiar el tipo de una parada ya guardada (ej. la 1.2 era la corrección de la
+// 1.1) y cerrar el hueco que deja (la 1.3 pasa a ser la 1.2).
+// filas: [{ id, n, rep, r, e }] · destino: { tipo: "cor"|"enc"|"nueva", n, e }
+// Devuelve las filas con su nueva numeración, en el mismo orden.
+export function renumerarParadas(filas, id, destino) {
+  const x = filas.map((f) => ({ ...f }));
+  const yo = x.find((f) => f.id === id);
+  const otras = x.filter((f) => f !== yo);
+  const antes = { ...yo };
+  const max = (xs) => Math.max(0, ...xs);
+  if (destino.tipo === "cor") Object.assign(yo, { n: destino.n, e: destino.e || 0, rep: true, r: max(otras.filter((f) => f.rep && f.n === destino.n && f.e === (destino.e || 0)).map((f) => f.r || 1)) + 1 });
+  else if (destino.tipo === "enc") Object.assign(yo, { n: destino.n, e: max(otras.filter((f) => f.n === destino.n).map((f) => f.e)) + 1, rep: false, r: 0 });
+  else Object.assign(yo, { n: max(otras.map((f) => f.n)) + 1, e: 0, rep: false, r: 0 });
+  // Huecos: correcciones posteriores, encimes posteriores o paradas posteriores.
+  if (antes.rep) x.forEach((f) => f !== yo && f.rep && f.n === antes.n && f.e === antes.e && f.r > antes.r && f.r--);
+  else if (antes.e) x.forEach((f) => f.n === antes.n && f.e > antes.e && f.e--);
+  else if (!x.some((f) => f.n === antes.n)) x.forEach((f) => f.n > antes.n && f.n--);
+  return x;
+}
+
 // Día de producción del lote: posición de su fecha entre las fechas de
 // producción del mismo código de lote y producto.
 function diaEnFechas(fechas, dia) {
@@ -2511,7 +2531,7 @@ export async function solicitudesRecientes(modulo, dias = 45) {
 const nuevoCodigo = () => `SM-${Date.now().toString(36).toUpperCase()}`;
 
 // cambios: [{ campo (propiedad SharePoint), etiqueta, antes, despues }]
-export async function solicitarModificacion({ modulo, lista, item, referencia, cambios, justificacion }) {
+export async function solicitarModificacion({ modulo, lista, item, referencia, cambios, justificacion, resumen }) {
   const Title = nuevoCodigo();
   await encolar({
     tipo: "add",
@@ -2519,7 +2539,7 @@ export async function solicitarModificacion({ modulo, lista, item, referencia, c
     clave: [["Title", "eq", Title]],
     campos: {
       Title, Modulo: modulo, Lista: lista, ItemID: item.ID, Referencia: referencia,
-      Cambios: JSON.stringify(cambios), Resumen: resumenCambios(cambios), Justificacion: justificacion,
+      Cambios: JSON.stringify(cambios), Resumen: resumen || resumenCambios(cambios), Justificacion: justificacion,
       Solicitante: usuario?.nombre || "", SolicitanteCorreo: usuario?.correo || "", Estado: "Pendiente",
     },
   });
@@ -2532,9 +2552,7 @@ export async function resolverSolicitud(sol, aprobar, comentario = "") {
   if (aprobar) {
     const cambios = JSON.parse(sol.Cambios || "[]");
     if (tocaFruta(sol.Lista, cambios) && !esAdministrador()) throw new Error("El cambio de fruta de una orden ya recibida solo lo aprueba Sistemas.");
-    const campos = Object.fromEntries(cambios.map((c) => [c.campo, c.despues === "" ? null : c.despues]));
-    if (Object.keys(campos).length) await encolar({ tipo: "update", lista: sol.Lista, id: sol.ItemID, campos });
-    await efectosColaterales(sol.Lista, cambios);
+    await aplicarCambios(sol.Lista, sol.ItemID, cambios);
   }
   await encolar({
     tipo: "update",
@@ -2544,13 +2562,24 @@ export async function resolverSolicitud(sol, aprobar, comentario = "") {
   });
 }
 
+// Aplica los valores "después". Un cambio puede ser de otro registro de la
+// misma lista (c.id): ej. al renumerar las paradas de un lote.
+async function aplicarCambios(lista, itemId, cambios) {
+  const por = new Map();
+  for (const c of cambios) {
+    const id = c.id ?? itemId;
+    if (!por.has(id)) por.set(id, {});
+    por.get(id)[c.campo] = c.despues === "" ? null : c.despues;
+  }
+  for (const [id, campos] of por) await encolar({ tipo: "update", lista, id, campos });
+  await efectosColaterales(lista, cambios);
+}
+
 // Edición directa de un aprobador: se aplica y queda la constancia.
-export async function editarDirecto({ modulo, lista, item, referencia, cambios, justificacion }) {
+export async function editarDirecto({ modulo, lista, item, referencia, cambios, justificacion, resumen }) {
   if (!esAprobador(modulo)) throw new Error("Esta cuenta no puede editar directamente: envía una solicitud.");
   if (tocaFruta(lista, cambios) && !esAdministrador()) throw new Error(MSG_FRUTA_FIJA);
-  const campos = Object.fromEntries(cambios.map((c) => [c.campo, c.despues === "" ? null : c.despues]));
-  await encolar({ tipo: "update", lista, id: item.ID, campos });
-  await efectosColaterales(lista, cambios);
+  await aplicarCambios(lista, item.ID, cambios);
   const Title = nuevoCodigo();
   await encolar({
     tipo: "add",
@@ -2558,7 +2587,7 @@ export async function editarDirecto({ modulo, lista, item, referencia, cambios, 
     clave: [["Title", "eq", Title]],
     campos: {
       Title, Modulo: modulo, Lista: lista, ItemID: item.ID, Referencia: referencia,
-      Cambios: JSON.stringify(cambios), Resumen: resumenCambios(cambios), Justificacion: justificacion,
+      Cambios: JSON.stringify(cambios), Resumen: resumen || resumenCambios(cambios), Justificacion: justificacion,
       Solicitante: usuario?.nombre || "", SolicitanteCorreo: usuario?.correo || "", Estado: "Aprobada",
       Resolutor: usuario?.nombre || usuario?.correo || "", FechaResolucion: new Date().toISOString(), Directa: true,
     },

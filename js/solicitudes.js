@@ -54,7 +54,10 @@ export async function render(vista, modulo, volver) {
       let aviso = "";
       try {
         const actual = (await st.itemPorId(sol.Lista, sol.ItemID)) || {};
-        const dif = JSON.parse(sol.Cambios || "[]").filter((c) => (actual[c.campo] ?? null) !== (c.antes ?? null) && !(typeof c.antes === "number" && Math.abs((actual[c.campo] ?? 0) - c.antes) < 1e-9));
+        const cs = JSON.parse(sol.Cambios || "[]");
+        const otros = new Map(); // cambios de otros registros (renumerar paradas)
+        for (const oid of new Set(cs.map((c) => c.id).filter((x) => x && x !== sol.ItemID))) otros.set(oid, (await st.itemPorId(sol.Lista, oid)) || {});
+        const dif = cs.filter((c) => c.id && c.id !== sol.ItemID ? (otros.get(c.id)[c.campo] ?? null) !== (c.antes ?? null) : (actual[c.campo] ?? null) !== (c.antes ?? null) && !(typeof c.antes === "number" && Math.abs((actual[c.campo] ?? 0) - c.antes) < 1e-9));
         if (dif.length) aviso = `\n\nOjo: desde la solicitud cambió ${dif.map((c) => c.etiqueta).join(", ")} en el registro. Si apruebas, queda el valor solicitado.`;
       } catch {}
       if (!(await confirmar(aprobar ? "Aprobar cambio" : "Rechazar cambio", `${sol.Referencia}\n\n${sol.Resumen}${aviso}`, { si: aprobar ? "Aprobar y aplicar" : "Rechazar", peligro: !aprobar }))) return;

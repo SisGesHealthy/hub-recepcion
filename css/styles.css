@@ -208,7 +208,7 @@ body.modo-averias .vista { padding: 0; max-width: none; }
   .barra-marca span { display: none; }
   .orden, .orden.lote { grid-template-columns: 1fr auto; }
   .orden-accion { grid-column: 1 / -1; }
-  .rec-grid { grid-template-columns: 1fr; }
+  .rec-grid { grid-template-columns: minmax(0, 1fr); }
   .resumen-tot { grid-template-columns: repeat(2, 1fr); }
   .campos-2 { grid-template-columns: 1fr; }
   .campos-3 { grid-template-columns: 1fr 1fr 1fr; gap: 8px; }

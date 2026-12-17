@@ -489,6 +489,7 @@ async function pantallaLote(vista, id, prodDe) {
   // --- tipo de parada: nueva o repetición de una existente ---
   const tipo = el("select", { class: "tipo-parada" });
   const nParada = el("b", { class: "n-parada" });
+  const avisoCor = el("div", { class: "aviso hidden" });
 
   // --- sensorial y controles ---
   const color = el("input", { type: "text", placeholder: "OK o código Pantone (ej. 7402 C)" });
@@ -557,6 +558,7 @@ async function pantallaLote(vista, id, prodDe) {
   const txt = (n, e) => `${diaN}.${n}${e ? `.${e}` : ""}`;
   // tipo: "nueva" · "enc:n" (encime de la parada n) · "cor:n:e" (corrección de n[.e])
   function etiquetaActual() {
+    if (!tipo.value) return { texto: "¿Qué vas a registrar?" };
     if (tipo.value === "nueva") return { parada: siguienteParada(), repeticion: false, numRep: null, numEncime: null, texto: `Parada ${diaN}.${siguienteParada()}` };
     const [k, a, c] = tipo.value.split(":");
     const n = Number(a);
@@ -568,7 +570,38 @@ async function pantallaLote(vista, id, prodDe) {
     const r = sigRep(n, e);
     return { parada: n, repeticion: true, numRep: r, numEncime: e || null, texto: `Parada ${txt(n, e)}-C${r} · corrección de la ${txt(n, e)}` };
   }
-  const pintarTipo = () => (nParada.textContent = etiquetaActual().texto);
+  // Paradas «No liberado» cuya última medición sigue sin liberarse: falta su corrección.
+  const sinCorregir = () =>
+    bases().filter(([n, e]) => {
+      const ult = paradas.filter((p) => p.field_1 === n && encDe(p) === e).pop(); // ordenadas: la última corrección al final
+      return extras.get(ult)?.liberacion === "No liberado";
+    });
+  // Con una corrección pendiente no se propone nada: hay que elegir si lo que
+  // se mide es la corrección u otra parada (así no se guarda 1.2 en vez de 1.1-C1).
+  const tipoInicial = () => {
+    tipo.value = sinCorregir().length ? "" : "nueva";
+    pintarTipo();
+  };
+  const pintarTipo = () => {
+    nParada.textContent = etiquetaActual().texto;
+    const pend = sinCorregir();
+    avisoCor.classList.toggle("hidden", !pend.length);
+    clear(avisoCor);
+    if (!pend.length) return;
+    const elegir = (v) => () => {
+      tipo.value = v;
+      pintarTipo();
+      brix.input.focus();
+    };
+    const boton = (v, t) => el("button", { class: `btn ${tipo.value === v ? "btn-verde" : "btn-sec"}`, type: "button", onclick: elegir(v) }, t);
+    avisoCor.append(
+      el("p", {}, `⚠ ${pend.length > 1 ? "Las paradas" : "La parada"} ${pend.map(([n, e]) => txt(n, e)).join(", ")} ${pend.length > 1 ? "no están liberadas y les" : "no está liberada y le"} falta la corrección. ¿Qué vas a registrar?`),
+      el("div", { class: "fila-botones izq" }, [
+        ...pend.map(([n, e]) => boton(`cor:${n}:${e}`, `Corrección de la ${txt(n, e)} (${txt(n, e)}-C${sigRep(n, e)})`)),
+        boton("nueva", `Otra parada (${diaN}.${siguienteParada()})`),
+      ])
+    );
+  };
   tipo.addEventListener("change", pintarTipo);
 
   // Precarga de sensorial/controles: parada anterior de este lote o, si es la
@@ -620,12 +653,13 @@ async function pantallaLote(vista, id, prodDe) {
     // opciones del tipo de parada
     clear(tipo);
     tipo.append(
+      ...(sinCorregir().length ? [el("option", { value: "" }, "— Elige —")] : []),
       el("option", { value: "nueva" }, `Nueva: parada ${diaN}.${siguienteParada()}`),
       // Encime: solo si la columna NumEncime existe en SharePoint.
       ...(cols.numEncime ? numeros().map((n) => el("option", { value: `enc:${n}` }, `Encime de la parada ${txt(n, 0)} (→ ${txt(n, sigEnc(n))})`)) : []),
       ...bases().map(([n, e]) => el("option", { value: `cor:${n}:${e}` }, `Corrección de la parada ${txt(n, e)} (→ ${txt(n, e)}-C${sigRep(n, e)})`))
     );
-    pintarTipo();
+    tipoInicial();
     pintarTabla();
     pintarMicro();
   }
@@ -762,6 +796,69 @@ async function pantallaLote(vista, id, prodDe) {
     });
   }
 
+  // Cambiar el tipo de una parada ya guardada (ej. se registró como 1.2 y era la
+  // corrección de la 1.1) y renumerar las que siguen. Misma regla que modificar().
+  function cambiarTipo(p) {
+    const aprobador = st.esAprobador("planta");
+    const etiqueta = et(p, extras.get(p)?.numRep);
+    if (paradas.some((x) => !x.ID)) return toast("Hay paradas que aún no suben a SharePoint; inténtalo en un momento", "err");
+    if (paradas.some((x) => solPend.has(x.ID))) return toast("Hay un cambio pendiente de aprobación en este lote: resuélvelo primero", "err");
+    const filas = paradas.map((x) => ({ id: x.ID, n: x.field_1 || 0, rep: !!x.Repeticion, r: x.Repeticion ? extras.get(x)?.numRep || 1 : 0, e: encDe(x) }));
+    const yo = filas.find((f) => f.id === p.ID);
+    const dependen = !yo.rep && filas.some((f) => f !== yo && f.n === yo.n && (yo.e ? f.e === yo.e : true));
+    if (dependen) return toast(`La parada ${etiqueta} tiene correcciones o encimes: cambia primero esos registros`, "err");
+    const nom = (f) => txt(f.n, f.e) + (f.rep ? `-C${f.r}` : "");
+    const destinos = bases().filter(([n, e]) => !(n === yo.n && e === yo.e)).map(([n, e]) => [`cor:${n}:${e}`, `Es la corrección de la ${txt(n, e)}`]);
+    if (cols.numEncime) destinos.push(...numeros().filter((n) => n !== yo.n).map((n) => [`enc:${n}:0`, `Es un encime de la ${txt(n, 0)}`]));
+    if (yo.rep || yo.e) destinos.push(["nueva:0:0", "Es una parada nueva"]);
+    if (!destinos.length) return toast("Este lote no tiene otra parada a la cual asociarla", "err");
+    const s = el("select", {}, [el("option", { value: "" }, "— Elige —"), ...destinos.map(([v, t]) => el("option", { value: v }, t))]);
+    const previa = el("div", { class: "nota" });
+    const plan = () => {
+      if (!s.value) return [];
+      const [tp, n, e] = s.value.split(":");
+      const nuevas = st.renumerarParadas(filas, p.ID, { tipo: tp, n: Number(n), e: Number(e) });
+      return filas.map((a, i) => [a, nuevas[i]]).filter(([a, b]) => nom(a) !== nom(b));
+    };
+    s.addEventListener("change", () => {
+      clear(previa);
+      const pl = plan();
+      if (pl.length) previa.append(el("b", {}, "Quedará así:"), el("ul", { class: "lista-prod" }, pl.map(([a, b]) => el("li", {}, `${nom(a)} → ${nom(b)}`))));
+    });
+    const just = el("textarea", { rows: "3", placeholder: "¿Por qué se cambia? (ej. se registró como parada nueva y era la corrección de la 1.1)" });
+    const b = el("button", { class: "btn btn-verde btn-xl" }, aprobador ? "Guardar cambio" : "Enviar solicitud");
+    const h = hoja(`Cambiar tipo · parada ${etiqueta}`, [
+      el("p", { class: "sub" }, `Lote ${lote.Title} · °Bx ${p.field_2 ?? "—"} · pH ${p.field_3 ?? "—"} · ${st.nombreResponsable(p.field_9)}`),
+      campoSel(`La ${etiqueta} en realidad…`, s),
+      previa,
+      el("p", { class: "nota" }, "Las mediciones no cambian, solo la numeración. Si este lote ya salió en un Check Packing, ahí se conserva el número anterior."),
+      campoSel("Justificación (obligatoria)", just),
+      b,
+    ]);
+    b.addEventListener("click", async () => {
+      const pl = plan();
+      if (!pl.length) return toast("Elige qué es esta parada", "err");
+      if (just.value.trim().length < 10) return toast("Escribe la justificación", "err"), just.focus();
+      b.disabled = true;
+      const cambios = pl.flatMap(([a, z]) => [
+        ["field_1", "Parada", a.n, z.n], ["Repeticion", "Corrección", a.rep, z.rep],
+        [cols.numRep, "N.º de corrección", a.r || null, z.r || null], [cols.numEncime, "N.º de encime", a.e || null, z.e || null],
+      ].filter(([c, , x, y]) => c && x !== y).map(([campo, t, antes, despues]) => ({ id: a.id, campo, etiqueta: `${nom(a)} · ${t}`, antes, despues })));
+      const datos = { modulo: "planta", lista: "registros", item: p, referencia: `Lote ${lote.Title} · parada ${etiqueta} · ${st.fmtDia(st.diaISO(lote.Fechadeproducci_x00f3_n))}`, cambios, resumen: `Tipo de parada\n${pl.map(([a, z]) => `${nom(a)} → ${nom(z)}`).join("\n")}`, justificacion: just.value.trim() };
+      try {
+        if (aprobador) await st.editarDirecto(datos);
+        else await st.solicitarModificacion(datos);
+      } catch (e) {
+        b.disabled = false;
+        return toast(e.message, "err");
+      }
+      h.cerrar();
+      toast(aprobador ? "Paradas renumeradas: quedó la constancia" : "Solicitud enviada a Calidad para aprobación");
+      await st.subirAhora();
+      await cargar();
+    });
+  }
+
   async function modificar(p) {
     const ex = extras.get(p) || {};
     const aprobador = st.esAprobador("planta");
@@ -811,6 +908,7 @@ async function pantallaLote(vista, id, prodDe) {
       el("p", { class: "nota" }, aprobador
         ? "Eres aprobador de Calidad - Planta: el cambio se aplica al guardar y queda registrado con tu justificación."
         : "El cambio NO se aplica todavía: se envía a Calidad para su aprobación con tu justificación."),
+      el("div", { class: "fila-botones izq" }, el("button", { class: "btn btn-sec", type: "button", onclick: () => (h.cerrar(), cambiarTipo(p)) }, "⇄ Era una corrección o encime (cambiar tipo)")),
       vacios ? el("p", { class: "nota" }, `Los campos resaltados están vacíos en el registro (${vacios}).`) : null,
       el("div", { class: "campos-3" }, entradas.filter((e) => e.tipoD === "num").map((e) => e.wrap)),
       el("div", { class: "campos-2" }, entradas.filter((e) => e.tipoD !== "num").map((e) => e.wrap)),
@@ -883,6 +981,7 @@ async function pantallaLote(vista, id, prodDe) {
   const btn = el("button", { class: "btn btn-verde btn-xl", type: "submit" }, "Guardar parada");
   const form = el("form", { class: "pallet-form", novalidate: "" }, [
     el("div", { class: "fila-sep" }, [nParada, tipo]),
+    avisoCor,
     el("div", { class: "campos-3" }, [brix.wrap, ph.wrap, acidez.wrap]),
     ratioOut,
     el("details", { class: "tara-pallet" }, [el("summary", {}, "Viscosidad / recorrido / % fruta"), el("div", { class: "campos-3" }, [viscosidad.wrap, recorrido.wrap, fruta.wrap])]),
@@ -896,7 +995,13 @@ async function pantallaLote(vista, id, prodDe) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const { v, ev } = evaluar();
+    if (!tipo.value) return toast("Elige si es la corrección o es otra parada", "err"), avisoCor.scrollIntoView({ behavior: "smooth", block: "center" });
     if (v.brix === null || v.ph === null) return toast("Ingresa al menos °Brix y pH", "err");
+    const sinCor = sinCorregir();
+    if (sinCor.length && !tipo.value.startsWith("cor:")) {
+      const cuales = sinCor.map(([n, e]) => txt(n, e)).join(", ");
+      if (!(await confirmar("Falta una corrección", `La parada ${cuales} quedó «No liberado» y todavía no tiene su corrección liberada. ¿Seguro que esta medición es otra parada?`, { si: `Sí, es la ${etiquetaActual().texto.split(" ·")[0].toLowerCase()}`, no: "Volver" }))) return;
+    }
     // Se puede registrar primero la medición y completar sensorial/controles
     // después desde la tabla ("Completar"), como trabajaban con la Power App.
     let soloMedicion = false;
@@ -964,8 +1069,6 @@ async function pantallaLote(vista, id, prodDe) {
     await st.subirAhora();
     await cargar();
     await precargar();
-    tipo.value = "nueva";
-    pintarTipo();
     brix.input.focus();
   });
 
