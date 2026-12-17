@@ -13,6 +13,8 @@ const DEPTOS = {
   compras: { titulo: "Compras", sub: "Órdenes de recepción de fruta", icono: "🛒", ruta: "#/compras" },
   bodega: { titulo: "Bodega", sub: "Recepción de fruta por pallet", icono: "🚚", ruta: "#/bodega" },
   despacho: { titulo: "Check Packing", sub: "Despacho de producto terminado", icono: "📦", ruta: "#/despacho" },
+  // Página aparte (carpeta inventario/): abre y cuenta sin internet.
+  inventario: { titulo: "Inventario", sub: "Toma física · cuenta sin internet", icono: "📋", ruta: "inventario/" },
   calidad: { titulo: "Calidad", sub: "Liberación de materia prima", icono: "🧪", ruta: "#/calidad" },
   planta: { titulo: "Calidad - Planta", sub: "Liberación de producto en proceso", icono: "🏭", ruta: "#/planta" },
   equipos: { titulo: "Liberación de equipos", sub: "Limpieza · hisopado con luminómetro", icono: "🧽", ruta: "#/equipos" },
@@ -207,6 +209,7 @@ async function rutear() {
     return (await import("./registros.js")).render(vista, resto);
   }
   if (!u.accesos.includes(seccion)) return sinAcceso(u);
+  if (seccion === "inventario") return location.replace("inventario/");
   clear(vista);
   if (seccion === "bodega") (await import("./bodega.js")).render(vista, resto);
   else if (seccion === "calidad") (await import("./calidad.js")).render(vista, resto);

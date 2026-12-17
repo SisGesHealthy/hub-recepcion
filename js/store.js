@@ -32,7 +32,7 @@ export function getApi() {
 
 // ---------------- usuario y accesos ----------------
 
-export const MODULOS = ["compras", "bodega", "despacho", "calidad", "planta", "equipos", "pesos", "temp", "averias", "config", "r04", "r05", "turno"];
+export const MODULOS = ["compras", "bodega", "despacho", "inventario", "calidad", "planta", "equipos", "pesos", "temp", "averias", "config", "r04", "r05", "turno"];
 const accesosDe = (c) => (c === CONFIG.administrador ? [...MODULOS] : CONFIG.accesos[c] || []);
 
 export function setUsuario(nombre, correo) {
@@ -2142,6 +2142,8 @@ function aplicarConfig(cfg) {
         if (!(cfg.accesosVersion >= 6) && k.trim().toLowerCase() === "calidad2@healthyfood.com.ec" && !mods.includes("turno")) mods = [...mods, "turno"];
         // v7: Check Packing (despacho de PT) para las cuentas de Bodega.
         if (!(cfg.accesosVersion >= 7) && ["bodega@healthyfood.com.ec", "bodega2@healthyfood.com.ec"].includes(k.trim().toLowerCase()) && !mods.includes("despacho")) mods = [...mods, "despacho"];
+        // v8: Inventario (toma física) para las cuentas de Bodega.
+        if (!(cfg.accesosVersion >= 8) && ["bodega@healthyfood.com.ec", "bodega2@healthyfood.com.ec"].includes(k.trim().toLowerCase()) && !mods.includes("inventario")) mods = [...mods, "inventario"];
         return [k.trim().toLowerCase(), mods];
       })
     );
@@ -2282,7 +2284,7 @@ export async function guardarConfig(cfg) {
   } catch {}
   // El canal del reporte de turno se conserva si la pantalla no lo manda.
   if (cfg.reporteTurno) reporteTurno = cfg.reporteTurno;
-  const datos = { ...cfg, ...(extra ? { limpiezaEquiposExtra: extra } : {}), ...(reporteTurno ? { reporteTurno } : {}), ...(empaques ? { empaquesDespacho: empaques } : {}), accesosVersion: 7, actualizado: new Date().toISOString(), por: usuario?.correo || "" };
+  const datos = { ...cfg, ...(extra ? { limpiezaEquiposExtra: extra } : {}), ...(reporteTurno ? { reporteTurno } : {}), ...(empaques ? { empaquesDespacho: empaques } : {}), accesosVersion: 8, actualizado: new Date().toISOString(), por: usuario?.correo || "" };
   await api.escribirArchivo(carpeta, nombre, JSON.stringify(datos, null, 2));
   await kv.set("cache:config", datos);
   await cargarConfig();

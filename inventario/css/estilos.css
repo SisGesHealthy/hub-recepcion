@@ -52,6 +52,7 @@ small { font-size: 13px; color: var(--gris); }
 .mal { color: var(--rojo); }
 .franja { display: flex; justify-content: space-between; gap: 10px; background: var(--ambar-f); color: var(--ambar); border-radius: var(--r); padding: 12px; font-weight: 600; }
 .enlace { color: inherit; }
+.volver { align-self: center; padding: 12px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .chip { min-height: 44px; padding: 8px 15px; border: 1px solid var(--borde); border-radius: 99px; background: var(--fondo); font-weight: 600; font-size: 15px; }
 .chip.on { background: var(--verde); border-color: var(--verde); color: #fff; }

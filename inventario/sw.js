@@ -1,6 +1,6 @@
 // Abre sin señal y al instante: la app se sirve SIEMPRE desde el equipo y la
 // versión nueva se baja por detrás. Al publicar cambios hay que subir VERSION.
-const VERSION = "hub-inventario-v1";
+const VERSION = "hub-inventario-v2";
 const MODULOS = ["ajustes", "app", "auth", "calculo", "config", "contar", "datos", "db", "equipo", "estado", "lugares", "registros", "resumen", "sp", "sync", "ui", "xlsx"];
 const ARCHIVOS = ["./", "./manifest.json", "./css/estilos.css", "../vendor/msal-browser.min.js", "../icons/logo.png", "../icons/icon-192.png", ...MODULOS.map((n) => `./js/${n}.js`)];
 const PROPIOS = new Set(ARCHIVOS.map((u) => new URL(u, self.location).pathname));

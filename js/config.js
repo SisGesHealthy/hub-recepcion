@@ -302,7 +302,7 @@ export const CONFIG = {
   averias: { url: "https://hub-averias.mttohealthy.workers.dev/" },
 
   accesos: {
-    "bodega2@healthyfood.com.ec": ["bodega", "temp", "averias", "despacho"],
+    "bodega2@healthyfood.com.ec": ["bodega", "temp", "averias", "despacho", "inventario"],
     "compras@healthyfood.com.ec": ["compras"],
     "calidad@healthyfood.com.ec": ["calidad", "planta", "equipos", "pesos", "averias", "r04", "r05"],
     "calidad2@healthyfood.com.ec": ["calidad", "planta", "equipos", "pesos", "averias", "r04", "r05", "turno"],
