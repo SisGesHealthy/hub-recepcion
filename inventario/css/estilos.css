@@ -25,8 +25,13 @@ small { font-size: 13px; color: var(--gris); }
 
 /* barra y navegación */
 .barra { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: max(6px, env(safe-area-inset-top)) 12px 6px; background: var(--tarjeta); border-bottom: 1px solid var(--borde); }
-.marca { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; color: inherit; text-decoration: none; }
-.marca img { height: 32px; flex: none; }
+.salir { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px; border: 1.5px solid var(--borde); border-radius: 12px; background: var(--tarjeta); color: inherit; font-size: 14px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.salir img { height: 30px; }
+.marca { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; color: inherit; text-decoration: none; }
+@media (max-width: 520px) {
+  .salir { padding: 4px 10px; }
+  .salir img { display: none; }
+}
 .marca span { min-width: 0; }
 .marca b, .marca small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sync { flex: none; max-width: 46vw; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 99px; font-size: 13px; font-weight: 700; }
@@ -167,3 +172,6 @@ th.n, td.n { text-align: right; white-space: nowrap; font-variant-numeric: tabul
 .est.falta { background: var(--rojo-f); color: var(--rojo); }
 .est.sobra { background: var(--ambar-f); color: var(--ambar); }
 .est.sin { background: var(--fondo); color: var(--gris); }
+@media (max-width: 520px) {
+  .sync { max-width: 32vw; }
+}

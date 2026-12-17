@@ -86,7 +86,6 @@ export async function pantallaEquipo(vista) {
     el("section", { class: "tarjeta" }, [el("h3", {}, "1. ¿Qué inventario?"), cajaS]),
     el("section", { class: "tarjeta" }, [el("h3", {}, "2. ¿Quiénes cuentan con este dispositivo?"), q, res, cajaP]),
     esSupervisor() ? el("a", { class: "btn sec ancho", href: "#/config" }, "⚙️ Configurar lugares de conteo") : null,
-    el("a", { class: "enlace volver", href: "../" }, "← Volver al Hub Recepción"),
     el("div", { class: "guardar" }, el("button", { class: "btn verde ancho grande", onclick: empezar }, S.sesion ? "Guardar y contar" : "Empezar a contar"))
   );
   pintarS();

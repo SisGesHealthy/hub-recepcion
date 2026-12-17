@@ -16,10 +16,21 @@ const entrar = async (elegir = true) => {
   }
 };
 let refrescar = null;
+let versionNueva = false; // llegó otra versión: se aplica al cambiar de pantalla
+
+// Salida al inicio del Hub Recepción, como en los otros módulos.
+const salir = (clase, hijos) =>
+  el("a", { class: clase, href: "../", title: "Volver al inicio del Hub", onclick: async (e) => {
+    if (navigator.onLine) return;
+    e.preventDefault(); // sin señal solo se sale si el Hub está guardado en el equipo
+    if ((await caches.keys()).some((k) => k.startsWith("hub-recepcion-"))) location.href = "../";
+    else aviso("Sin internet no se puede abrir el inicio. Puedes seguir contando.", "mal");
+  } }, hijos);
 
 async function main() {
   navigator.storage?.persist?.().catch(() => {});
   if (!CONFIG.demo && "serviceWorker" in navigator) {
+    if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", () => (versionNueva = true));
     navigator.serviceWorker
       .register("sw.js", { updateViaCache: "none" })
       .then((r) => setInterval(() => r.update().catch(() => {}), 10 * 60000))
@@ -78,6 +89,7 @@ function pantallaEntrar() {
     el("h1", {}, "Toma de inventario"),
     el("p", {}, "Entra con la cuenta de bodega. Después puedes contar sin internet."),
     el("button", { class: "btn verde ancho grande", onclick: () => entrar() }, "Entrar con Microsoft"),
+    salir("enlace volver", "← Volver al inicio"),
   ]));
 }
 function pantallaSinDatos(e) {
@@ -87,6 +99,7 @@ function pantallaSinDatos(e) {
     el("p", { class: "nota" }, "La primera vez se necesita internet. Después la app funciona sin señal."),
     el("button", { class: "btn verde ancho", onclick: () => location.reload() }, "Reintentar"),
     el("button", { class: "btn sec ancho", onclick: () => entrar() }, "Entrar con otra cuenta"),
+    salir("enlace volver", "← Volver al inicio"),
   ]));
 }
 
@@ -105,6 +118,7 @@ function empezar() {
 
 const RUTAS = { "": ["Contar", "🧮"], registros: ["Registros", "📋"], resumen: ["Consolidado", "📊"], equipo: ["Equipo", "👥"] };
 async function rutear() {
+  if (versionNueva) return location.reload(); // lo escrito está en el borrador
   const [ruta = "", id] = location.hash.replace(/^#\/?/, "").split("/");
   const faltaEquipo = !S.sesion || !S.equipo.personas.length;
   if (faltaEquipo && !["equipo", "config"].includes(ruta)) return location.replace("#/equipo");
@@ -114,7 +128,8 @@ async function rutear() {
   const quien = otros >= 0 ? `${S.equipo.digita}${otros ? ` y ${otros} más` : ""}` : "Elige el equipo";
   poner(
     barra,
-    el("a", { class: "marca", href: "#/equipo", title: "Cambiar equipo o inventario" }, [el("img", { src: "../icons/logo.png", alt: "" }), el("span", {}, [el("b", {}, S.sesion || "Toma de inventario"), el("small", {}, "👥 " + quien)])]),
+    salir("salir", [el("img", { src: "../icons/logo.png", alt: "" }), "← Inicio"]),
+    el("a", { class: "marca", href: "#/equipo", title: "Cambiar equipo o inventario" }, [el("span", {}, [el("b", {}, S.sesion || "Toma de inventario"), el("small", {}, "👥 " + quien)])]),
     el("button", { id: "sync", class: "sync", onclick: tocarSync })
   );
   barra.hidden = false;
