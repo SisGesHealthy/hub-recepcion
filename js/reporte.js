@@ -1,6 +1,7 @@
 // Reporte de liberaciones con las MISMAS 43 columnas (A…AQ) del Excel
 // "MODELO LIBERACIONES 2026" del sistema de gestión: mientras se formaliza la
 // transición, Calidad copia de aquí y pega en su Excel sin mover nada.
+// Al final (AR) va además la cantidad del lote, que el Excel no tiene.
 
 import { el, clear } from "./dom.js";
 import * as st from "./store.js";
@@ -44,7 +45,7 @@ export async function render(vista) {
       el("div", {}, [
         el("a", { href: `#/planta/${hoy}`, class: "volver" }, "← Producción del día"),
         el("h1", { class: "titulo" }, "Reporte de liberaciones"),
-        el("p", { class: "sub" }, "Mismas columnas que MODELO LIBERACIONES 2026 (A a AQ), por fecha de producción"),
+        el("p", { class: "sub" }, "Mismas columnas que MODELO LIBERACIONES 2026 (A a AQ) más la cantidad del lote al final (AR), por fecha de producción"),
       ]),
     ]),
     el("div", { class: "filtros-reporte" }, [

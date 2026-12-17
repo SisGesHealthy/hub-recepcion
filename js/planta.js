@@ -365,6 +365,12 @@ async function formLote({ of, prod, dia, dividir = false, lotes = [], lote = nul
     }, 300);
   };
   fprod.addEventListener("input", pintarHist);
+  // Cantidad de ESTE lote: solo se captura (opcional). Siempre entera, con puntos de miles.
+  const propCant = await st.campoCantidad().catch(() => null);
+  const miles = (v) => (v ? Number(String(v).replace(/\D/g, "")).toLocaleString("es-EC") : "");
+  const cant = el("input", { type: "text", inputmode: "numeric", autocomplete: "off", value: miles(editando && propCant ? Math.round(lote[propCant] || 0) || "" : ""), placeholder: "Opcional" });
+  cant.addEventListener("input", () => (cant.value = miles(cant.value)));
+  const cantidad = () => Number(cant.value.replace(/\D/g, "")) || null;
   const vida = el("div", { class: "nota" });
   const ref = previo?.field_2 && previo?.field_3 ? Math.round((new Date(previo.field_3) - new Date(previo.field_2)) / 86400000) : null;
   const meses = (dias) => (dias / 30.44).toFixed(1).replace(".0", "");
@@ -405,6 +411,7 @@ async function formLote({ of, prod, dia, dividir = false, lotes = [], lote = nul
     notaProd,
     notaHist,
     vida,
+    propCant ? el("label", { class: "campo" }, [el("span", { class: "campo-label" }, "Cantidad de este lote (unidades)"), cant, of?.cantidad ? el("small", { class: "dim" }, `La orden completa en Odoo: ${st.fmtKg(of.cantidad)} ${of.unidad || ""}`) : null]) : null,
     btn,
   ]);
   setTimeout(() => (sugerido ? cad : codigo).focus(), 250);
@@ -426,8 +433,8 @@ async function formLote({ of, prod, dia, dividir = false, lotes = [], lote = nul
     if (h2.dia > 1 && !(await confirmar("Lote con producción anterior", `El lote ${c} ya tuvo producción el ${fechasTxt(h2).join(", ")}. Esta producción del ${st.fmtDia(fprod.value)} será el día ${h2.dia} (paradas ${h2.dia}.1, ${h2.dia}.2…). ¿Lo ratificas?`, { si: `Sí, es el día ${h2.dia}`, no: "Revisar" }))) return (btn.disabled = false);
     if (editando && fprod.value !== prodInicial && !(await confirmar("Cambiar fecha de producción", `El lote ${lote.Title} y sus paradas pasan a la producción del ${st.fmtDia(fprod.value)}. Queda constancia del cambio.`, { si: "Cambiar fecha" }))) return (btn.disabled = false);
     try {
-      if (editando) await st.editarLote(lote, { codigo: c, fechaElab: elab.value, fechaCad: cad.value, fechaProduccion: fprod.value });
-      else await st.crearLote({ codigo: c, of: of?.of, fechaProduccion: fprod.value, fechaElab: elab.value, fechaCad: cad.value, catId: prod?.ID });
+      if (editando) await st.editarLote(lote, { codigo: c, fechaElab: elab.value, fechaCad: cad.value, fechaProduccion: fprod.value, ...(propCant ? { cantidad: cantidad() } : {}) });
+      else await st.crearLote({ codigo: c, of: of?.of, fechaProduccion: fprod.value, fechaElab: elab.value, fechaCad: cad.value, catId: prod?.ID, cantidad: cantidad() });
     } catch (e) {
       btn.disabled = false;
       return toast("No se pudo guardar: " + e.message, "err");

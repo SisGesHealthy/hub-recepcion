@@ -1669,6 +1669,9 @@ async function campoOF() {
   return propOF;
 }
 
+// Columna de la cantidad del lote (null si no existe).
+export const campoCantidad = () => api.propiedadDeCampo("lotes", CONFIG.of.columnaCantidad);
+
 // Lotes con fecha de producción = ese día (cualquier estado) + nombre de la
 // propiedad de la columna OF, para agrupar por orden.
 export async function lotesDelDia(d) {
@@ -1717,8 +1720,9 @@ export function sugerirCodigoLote(prev, fechaElab) {
   return prev.Title.replace(re, `${nuevo[0]}$1${nuevo[1]}`);
 }
 
-export async function crearLote({ codigo, of, fechaProduccion, fechaElab, fechaCad, catId }) {
+export async function crearLote({ codigo, of, fechaProduccion, fechaElab, fechaCad, catId, cantidad = null }) {
   const prop = await campoOF();
+  const propCant = await campoCantidad();
   const campos = {
     Title: codigo,
     field_2: diaASP(fechaElab),
@@ -1727,6 +1731,7 @@ export async function crearLote({ codigo, of, fechaProduccion, fechaElab, fechaC
     Fechadeproducci_x00f3_n: diaASP(fechaProduccion),
     ...(catId ? { Producto_x002d_CODId: catId } : {}),
     ...(prop && of ? { [prop]: of } : {}),
+    ...(propCant && cantidad ? { [propCant]: cantidad } : {}),
   };
   const clave = [["Title", "eq", codigo], ["Fechadeproducci_x00f3_n", "eq", new Date(diaASP(fechaProduccion))]];
   if (prop && of) clave.push([prop, "eq", of]);
@@ -1738,8 +1743,10 @@ export async function crearLote({ codigo, of, fechaProduccion, fechaElab, fechaC
 // fechaProduccion: la REAL que ratifica Calidad (puede diferir de la de Odoo).
 // Si cambia y el lote ya tiene paradas, sus paradas pasan a esa fecha también
 // (queda constancia en Solicitudes de modificación).
-export async function editarLote(lote, { codigo, fechaElab, fechaCad, fechaProduccion }) {
+export async function editarLote(lote, { codigo, fechaElab, fechaCad, fechaProduccion, cantidad }) {
   const campos = { Title: codigo, field_2: diaASP(fechaElab), field_3: diaASP(fechaCad) };
+  const propCant = await campoCantidad();
+  if (propCant && cantidad !== undefined) campos[propCant] = cantidad;
   const antes = diaISO(lote.Fechadeproducci_x00f3_n);
   const cambiaFecha = fechaProduccion && fechaProduccion !== antes;
   let paradas = [];
@@ -2294,6 +2301,8 @@ export const COLUMNAS_EXCEL = [
   "BRIX2", "pH3", "ACIDEZ4", "VISCOSIDAD 5", "RECORRIDO 6", "% FRUTA7", "COLOR", "OLOR", "SABOR", "Columna8", "AEROBIOS",
   "MOHOS Y LEVADURAS", "COLIFORMES", "E. COLI", "SALMONELLA", "PPROP (DESINFECCIÓN) ", "PPROP (FILTRADO) ", "PCC 1 (PASTEURIZADO) ",
   "PPC 2 (CONTROL DE PERNOS Y TUERCAS) ", "LIBERACIÓN", "DETALLE INCIDENTE", "CORRECCIONES", "OBSERVACIONES", "FECHA DE PRODUCCIÓN",
+  // No está en el Excel: va al final para no mover las demás (se repite en cada parada del lote).
+  "CANTIDAD DEL LOTE",
 ];
 
 // Filas del reporte entre dos fechas de producción (inclusive). Cada valor
@@ -2301,13 +2310,14 @@ export const COLUMNAS_EXCEL = [
 export async function reporteLiberaciones(desde, hasta) {
   const ini = new Date(diaASP(desde));
   const fin = new Date(diaASP(sumarDias(hasta, 1)));
-  const [regs, lotes, cat, cols, ofData, propOFLote] = await Promise.all([
+  const [regs, lotes, cat, cols, ofData, propOFLote, propCant] = await Promise.all([
     api.items("registros", { where: [["Fecha_produccion", "ge", ini], ["Fecha_produccion", "lt", fin]], orderby: "ID asc", top: 5000 }),
     api.items("lotes", { where: [["Fechadeproducci_x00f3_n", "ge", ini], ["Fechadeproducci_x00f3_n", "lt", fin]], top: 2000 }),
     catalogo(),
     columnasRegistros(),
     cargarOF().catch(() => ({ ofs: [] })),
     campoOF().catch(() => ""),
+    campoCantidad().catch(() => null),
   ]);
   // Producto que no está en el catálogo de liberación (ej. exportación): se
   // toma de la orden de Odoo del lote para que la fila no quede sin producto.
@@ -2383,6 +2393,7 @@ export async function reporteLiberaciones(desde, hasta) {
       N(ex(r, "aerobios")), N(ex(r, "mohos")), N(ex(r, "coliformes")), N(ex(r, "ecoli")), S(ex(r, "salmonella")),
       S(ex(r, "pproDesinf")), S(ex(r, "pproFiltrado")), S(ex(r, "pcc1")), S(ex(r, "pcc2")),
       S(ex(r, "liberacion")), S(ex(r, "incidente")), S(ex(r, "correcciones")), S(r.Observaciones), D(r.Fecha_produccion),
+      N(propCant ? lote?.[propCant] : null),
     ];
     // Datos de apoyo (no son columnas del Excel): para el reporte de cambio de turno.
     fila.meta = {

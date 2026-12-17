@@ -367,6 +367,7 @@ export const CONFIG = {
     datosDirecto: "https://raw.githubusercontent.com/SisGesHealthy/hub-recepcion/master/data/of_produccion.json",
     clave: "/sites/EspacioColaborativo/Documentos compartidos/HubRecepcion/clave_of.txt",
     columnaLotes: "OrdenFabricacion", // columna agregada a la lista Lotes
+    columnaCantidad: "CantidadLote", // ídem: unidades a producir de ese lote
     horasVigencia: 3, // más viejo que esto → aviso "datos de Odoo desactualizados"
     // Órdenes que NO se liberan en Calidad - Planta (prefijo del código de
     // producto): PTEXP = encartonado de exportación (cajas), no es producto en proceso.

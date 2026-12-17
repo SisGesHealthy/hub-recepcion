@@ -43,7 +43,7 @@ async function cargarDatos(id, desde, hasta) {
     return { cols, rows };
   }
   const filas = await st.reporteLiberaciones(desde, hasta);
-  const cols = st.COLUMNAS_EXCEL.map((h, i) => ({ label: h.trim(), tipo: filas[0]?.[i]?.t === "n" ? "n" : filas[0]?.[i]?.t === "d" ? "d" : "t", suma: /CANTIDAD/i.test(h) }));
+  const cols = st.COLUMNAS_EXCEL.map((h, i) => ({ label: h.trim(), tipo: filas[0]?.[i]?.t === "n" ? "n" : filas[0]?.[i]?.t === "d" ? "d" : "t", suma: false }));
   // Columnas que el Excel tiene vacías (sistema anterior / sin uso) se ocultan.
   const vacias = new Set(["CODIGO SISTEMA", "NOMBRE SISTEMA", "Columna8", "VISCOSIDAD 5", "RECORRIDO 6", "% FRUTA7"]);
   const idx = cols.map((c, i) => i).filter((i) => !vacias.has(cols[i].label));
