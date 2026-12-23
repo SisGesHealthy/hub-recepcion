@@ -40,4 +40,16 @@ assert.equal(c.leerNumero("24.750").v, 24.75);
 assert.ok(c.leerNumero("2,5", { entero: true }).error && c.leerNumero("a").error && c.leerNumero("").v === null);
 assert.equal(c.palabras("Caja de 12").medida, "cajas de 12");
 assert.equal(c.palabras("Units").cuantos, "Cuántas unidades");
+// fechas escritas
+let t = ""; for (const ch of "08122026") t = c.conBarras(t + ch);
+assert.equal(t, "08/12/2026");
+t = ""; for (const ch of "8/1/2027") t = c.conBarras(t + ch);
+assert.equal(t, "08/01/2027");
+assert.equal(c.leerFecha("08/12/2026").iso, "2026-12-08");
+assert.equal(c.leerFecha("8-1-27", true).iso, "2027-01-08");
+assert.ok(c.leerFecha("08/12/20").error && c.leerFecha("31/02/2026").error && c.leerFecha("12/13/2026").error && c.leerFecha("01/01/2206").error);
+assert.deepEqual(c.leerFecha(""), {});
+// reprocesos
+assert.equal(c.fechaDeLote("REP-L2442615", "2026-12-23"), c.fechaDeLote("L2442615", "2026-12-23"));
+assert.ok(c.puedeSerReproceso({ codigo: "PTEC018" }) && !c.puedeSerReproceso({ codigo: "MP00024", cat: "MATERIA PRIMA / FRUTA" }));
 console.log("pruebas OK");

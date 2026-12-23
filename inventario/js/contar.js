@@ -5,10 +5,10 @@ import { kv, conteos } from "./db.js";
 import { D } from "./datos.js";
 import { S } from "./estado.js";
 import { guardarConteos, editarConteo } from "./sync.js";
-import { buscar, evaluar, totalFila, leerNumero, nombreUM, palabras, num, redondo, normLote, casiIgual, fechasSugeridas, fechaLeible } from "./calculo.js";
+import { buscar, evaluar, totalFila, leerNumero, nombreUM, palabras, num, redondo, normLote, casiIgual, fechasSugeridas, fechaLeible, conBarras, leerFecha, sinRep, esCodigoRep, puedeSerReproceso } from "./calculo.js";
 
 const filaVacia = () => ({ paquetes: "", contenido: "" });
-const nuevo = () => ({ prodId: null, lote: "", sinLote: false, elab: "", cad: "", noElab: false, noCad: false, origen: {}, filas: [filaVacia()], sueltas: [""], parada: "", obs: "" });
+const nuevo = () => ({ prodId: null, lote: "", sinLote: false, reproceso: false, elab: "", cad: "", noElab: false, noCad: false, origen: {}, filas: [filaVacia()], sueltas: [""], parada: "", obs: "" });
 export const SIN_LOTE_VISIBLE = "SIN LOTE VISIBLE";
 const hoyISO = () => new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10);
 
@@ -24,7 +24,7 @@ export async function pantallaContar(vista, idEditar) {
     const igual = c.umConteo === c.um;
     const sinLote = c.lote === SIN_LOTE_VISIBLE;
     B = {
-      ...nuevo(), prodId: c.prodId, lote: sinLote ? "" : c.lote, sinLote, elab: c.elab, cad: c.cad, noElab: !c.elab, noCad: !c.cad,
+      ...nuevo(), prodId: c.prodId, reproceso: !!c.reproceso, lote: sinLote ? "" : c.lote, sinLote, elab: c.elab, cad: c.cad, noElab: !c.elab, noCad: !c.cad,
       filas: [igual ? { paquetes: aTexto(c.paquetes), contenido: aTexto(c.contenido) } : filaVacia()], sueltas: [aTexto(igual ? c.sueltas : c.total)], parada: c.parada, obs: c.obs,
     };
   } else B = { ...nuevo(), ...(await kv.get("borrador", {})) };
@@ -105,8 +105,11 @@ function buscador(vista) {
 function formulario(vista, p) {
   const unidad = nombreUM(p.um);
   const lotesProd = D.porProducto.get(p.id) || [];
+  if (esCodigoRep(p.codigo)) B.reproceso = true; // en Odoo este producto ya es el reproceso
   const loteOdoo = () => {
-    const ls = lotesProd.filter((l) => normLote(l.nombre) === normLote(B.lote));
+    let ls = lotesProd.filter((l) => normLote(l.nombre) === normLote(B.lote));
+    // La etiqueta puede decir L2442615 y Odoo tenerlo como REP-L2442615.
+    if (B.reproceso && B.lote.trim() && !ls.some((l) => l.stock)) ls = [...lotesProd.filter((l) => sinRep(l.nombre) === sinRep(B.lote) && l.stock), ...ls, ...lotesProd.filter((l) => sinRep(l.nombre) === sinRep(B.lote))];
     return ls.find((l) => l.stock) || ls[0];
   };
 
@@ -127,9 +130,32 @@ function formulario(vista, p) {
     guardarBorrador();
     pintar(vista);
   }
+  // Marca de reproceso (solo producto terminado): sin fecha de caducidad.
+  const zonaRep = el("div", { class: "rep" });
+  const prodRep = !esCodigoRep(p.codigo) && [...D.productos.values()].find((x) => x.codigo.toUpperCase() === "REP-" + p.codigo.toUpperCase());
+  const pintarRep = () => {
+    if (!puedeSerReproceso(p)) return poner(zonaRep);
+    const fijo = esCodigoRep(p.codigo);
+    const c = el("input", { type: "checkbox", checked: B.reproceso, disabled: fijo, onchange: () => {
+      B.reproceso = c.checked;
+      pintarRep();
+      refrescarLote();
+    } });
+    const usarRep = () => {
+      B.prodId = prodRep.id;
+      guardarBorrador();
+      pintar(vista);
+    };
+    poner(
+      zonaRep,
+      el("label", { class: "check marca-rep" + (B.reproceso ? " on" : "") }, [c, el("span", {}, [el("b", {}, "♻️ Es reproceso"), el("small", {}, fijo ? "En Odoo este producto ya es de reproceso" : "No pide fecha de caducidad")])]),
+      B.reproceso && prodRep ? el("div", { class: "alerta suave linea" }, [el("span", {}, `En Odoo el reproceso se lleva como ${prodRep.codigo}.`), el("button", { class: "btn sec chico", onclick: usarRep }, `Usar ${prodRep.codigo}`)]) : null
+    );
+  };
   const cab = el("section", { class: "tarjeta" }, [
     el("div", { class: "prod-cab" }, [el("div", {}, [el("b", { class: "cod" }, p.codigo), el("h2", {}, p.nombre)]), editando ? null : el("button", { class: "btn sec chico", onclick: cambiarProducto }, "Cambiar")]),
     el("p", { class: "etiquetas" }, [el("span", { class: "et fuerte" }, `Unidad: ${unidad}`), el("span", { class: "et" }, p.lote ? "Necesita lote" : "Sin lote"), p.caduca && p.lote ? el("span", { class: "et" }, "Con caducidad") : null]),
+    zonaRep,
     ya,
   ]);
 
@@ -137,40 +163,90 @@ function formulario(vista, p) {
   const zonaFechas = el("div", { class: "fechas" }), estadoLote = el("div", { class: "estado-lote", "aria-live": "polite" }), sug = el("div", { class: "resultados" });
   const usarSugeridas = () => {
     const s = fechasSugeridas(p, loteOdoo() || { nombre: B.lote }, hoyISO());
-    Object.assign(B, { elab: s.elab, cad: s.cad, noElab: false, noCad: false, origen: s });
+    Object.assign(B, { elab: s.elab, cad: B.reproceso ? "" : s.cad, noElab: false, noCad: false, origen: s });
   };
-  const campoFecha = (k, titulo, no, origen) => {
-    const i = el("input", { type: "date", value: B[k], disabled: B[no], "aria-label": titulo, onchange: () => {
-      B[k] = i.value;
+  // Se escribe con el teclado de números (las barras se ponen solas) o se elige en el calendario.
+  const fechaMal = { elab: "", cad: "" };
+  const zonaAvisos = el("div", { class: "fechas" });
+  const campoFecha = (k, titulo, no, origen, opcional) => {
+    const pista = el("small", { class: "pista" }, origen && B[k] ? `Sugerida: ${origen}` : "");
+    const aplicar = (r) => {
+      fechaMal[k] = r.error || "";
+      B[k] = r.iso || "";
       B.origen = {};
+      pista.textContent = "";
       guardarBorrador();
-      pintarFechas();
-    } });
+      pintarAvisos();
+    };
+    const t = el("input", {
+      type: "text", value: fechaLeible(B[k]), disabled: !opcional && B[no], inputmode: "numeric", autocomplete: "off", maxlength: 10, placeholder: "dd/mm/aaaa", "aria-label": titulo,
+      oninput: (e) => {
+        // Solo se ordena al escribir al final; si corrige en medio, no se le mueve el texto.
+        if (!/^delete/.test(e.inputType || "") && t.selectionStart === t.value.length) t.value = conBarras(t.value);
+        aplicar(leerFecha(t.value));
+      },
+      onblur: () => {
+        const r = leerFecha(t.value, true);
+        if ((r.iso || "") !== B[k] || (r.error || "") !== fechaMal[k]) aplicar(r);
+        if (r.iso) t.value = fechaLeible(r.iso);
+        t.classList.toggle("error", !!r.error);
+      },
+      onfocus: () => t.classList.remove("error"),
+      onkeydown: (e) => e.key === "Enter" && t.blur(),
+    });
+    const cal = el("input", {
+      type: "date", value: B[k], disabled: !opcional && B[no], tabindex: "-1", "aria-label": `Elegir ${titulo.toLowerCase()} en el calendario`,
+      onclick: () => {
+        try { cal.showPicker(); } catch {}
+      },
+      onchange: () => {
+        t.value = fechaLeible(cal.value);
+        t.classList.remove("error");
+        aplicar(cal.value ? { iso: cal.value } : {});
+      },
+    });
     const casilla = el("input", { type: "checkbox", checked: B[no], onchange: (e) => {
       B[no] = e.target.checked;
-      if (B[no]) B[k] = "";
+      if (B[no]) (B[k] = ""), (fechaMal[k] = "");
       guardarBorrador();
       pintarFechas();
     } });
-    return el("div", { class: "campo" }, [el("span", {}, titulo), i, origen && B[k] ? el("small", { class: "pista" }, `Sugerida: ${origen}`) : null, el("label", { class: "check" }, [casilla, "No se ve en la etiqueta"])]);
+    return el("div", { class: "campo" }, [
+      el("span", {}, titulo + (opcional ? " (opcional)" : "")),
+      el("div", { class: "fecha" }, [t, el("span", { class: "cal" }, ["📅", cal])]),
+      pista,
+      opcional ? null : el("label", { class: "check" }, [casilla, "No se ve en la etiqueta"]),
+    ]);
+  };
+  const pintarAvisos = () => {
+    const l = loteOdoo(), calc = l?.cadAuto, conCad = !B.reproceso;
+    // Mientras se escribe no se regaña por "incompleta"; al guardar sí.
+    const malas = [fechaMal.elab, conCad && fechaMal.cad].filter((x) => x && !/incompleta/.test(x));
+    poner(
+      zonaAvisos,
+      malas.map((x) => el("p", { class: "alerta" }, x)),
+      conCad && B.cad && B.elab && B.cad <= B.elab ? el("p", { class: "alerta" }, "La caducidad debe ser posterior a la elaboración.") : null,
+      conCad && B.cad && B.cad < hoyISO() ? el("p", { class: "alerta" }, "⚠ Producto VENCIDO según esta fecha.") : null,
+      conCad && l?.cad && B.cad && l.cad !== B.cad ? el("p", { class: "nota" }, `En Odoo este lote caduca el ${fechaLeible(l.cad)}${calc ? " (la calculó al crear el lote, no es la de la etiqueta)" : ""}. Vale la fecha de la etiqueta.`) : null,
+      conCad && l?.cad && !B.cad && !B.noCad ? el("p", { class: "nota" }, `Odoo tiene ${fechaLeible(l.cad)}${calc ? ", pero la calculó al crear el lote" : ""}. Escribe la de la etiqueta.`) : null
+    );
   };
   const pintarFechas = () => {
+    fechaMal.elab = fechaMal.cad = "";
     if (!p.lote || !p.caduca || B.sinLote) return poner(zonaFechas);
-    const l = loteOdoo(), s = B.origen || {}, calc = l?.cadAuto;
+    const s = B.origen || {};
     poner(
       zonaFechas,
-      el("div", { class: "dos" }, [campoFecha("elab", /^MP\d/.test(p.codigo) ? "Elaboración / recepción" : "Elaboración", "noElab", s.origenElab), campoFecha("cad", "Caducidad", "noCad", s.origenCad)]),
-      B.cad && B.elab && B.cad <= B.elab ? el("p", { class: "alerta" }, "La caducidad debe ser posterior a la elaboración.") : null,
-      B.cad && B.cad < hoyISO() ? el("p", { class: "alerta" }, "⚠ Producto VENCIDO según esta fecha.") : null,
-      l?.cad && B.cad && l.cad !== B.cad ? el("p", { class: "nota" }, `En Odoo este lote caduca el ${fechaLeible(l.cad)}${calc ? " (la calculó al crear el lote, no es la de la etiqueta)" : ""}. Vale la fecha de la etiqueta.`) : null,
-      l?.cad && !B.cad && !B.noCad ? el("p", { class: "nota" }, `Odoo tiene ${fechaLeible(l.cad)}${calc ? ", pero la calculó al crear el lote" : ""}. Escribe la de la etiqueta.`) : null
+      el("div", { class: "dos" }, [campoFecha("elab", /^MP\d/.test(p.codigo) ? "Elaboración / recepción" : "Elaboración", "noElab", s.origenElab, B.reproceso), B.reproceso ? null : campoFecha("cad", "Caducidad", "noCad", s.origenCad)]),
+      zonaAvisos
     );
+    pintarAvisos();
   };
   const pintarLote = () => {
     const q = normLote(B.lote);
     if (B.sinLote) return poner(estadoLote, el("p", { class: "alerta suave" }, "Explica en la observación cómo reconocer este producto."));
     if (!q) return poner(estadoLote);
-    if (loteOdoo()) return poner(estadoLote, el("p", { class: "bien" }, "✓ Lote registrado en Odoo"));
+    if (loteOdoo()) return poner(estadoLote, el("p", { class: "bien" }, normLote(loteOdoo().nombre) === q ? "✓ Lote registrado en Odoo" : `✓ En Odoo está como ${loteOdoo().nombre}`));
     const otros = (D.porNombre.get(q) || []).map((x) => D.productos.get(x.prodId)).filter(Boolean).slice(0, 3);
     const parecidos = lotesProd.filter((x) => x.stock && casiIgual(normLote(x.nombre), q)).slice(0, 3);
     poner(
@@ -181,6 +257,10 @@ function formulario(vista, p) {
     );
   };
   const refrescarLote = () => {
+    if (/^REP/.test(normLote(B.lote)) && !B.reproceso && puedeSerReproceso(p)) {
+      B.reproceso = true; // el propio lote lo dice
+      pintarRep();
+    }
     usarSugeridas();
     guardarBorrador();
     pintarLote();
@@ -336,10 +416,12 @@ function formulario(vista, p) {
     if (p.lote && !B.sinLote && !B.lote.trim()) return "Escribe el lote o marca que no tiene lote visible.";
     if (p.lote && B.sinLote && !B.obs.trim()) return "Sin lote visible: escribe una observación para reconocerlo.";
     if (p.lote && p.caduca && !B.sinLote) {
-      if (!B.elab && !B.noElab) return "Pon la fecha de elaboración o marca que no se ve.";
-      if (!B.cad && !B.noCad) return "Pon la fecha de caducidad o marca que no se ve.";
+      if (fechaMal.elab) return `Elaboración: ${fechaMal.elab}.`;
+      if (!B.reproceso && fechaMal.cad) return `Caducidad: ${fechaMal.cad}.`;
+      if (!B.reproceso && !B.elab && !B.noElab) return "Pon la fecha de elaboración o marca que no se ve.";
+      if (!B.reproceso && !B.cad && !B.noCad) return "Pon la fecha de caducidad o marca que no se ve.";
       if (B.elab > hoyISO()) return "La fecha de elaboración no puede ser futura.";
-      if (B.elab && B.cad && B.cad <= B.elab) return "La caducidad debe ser posterior a la elaboración.";
+      if (!B.reproceso && B.elab && B.cad && B.cad <= B.elab) return "La caducidad debe ser posterior a la elaboración.";
     }
     const { mal, total } = revision();
     if (mal) return mal;
@@ -366,14 +448,14 @@ function formulario(vista, p) {
     try {
       const l = p.lote && !B.sinLote ? loteOdoo() : null;
       const lote = !p.lote ? "" : B.sinLote ? SIN_LOTE_VISIBLE : l ? l.nombre : normLote(B.lote);
-      const base = { prodId: p.id, codigo: p.codigo, nombre: p.nombre, um: unidad, umConteo: unidad, conLote: p.lote, lote, loteId: l?.id || 0, elab: B.elab, cad: B.cad, cadOdoo: l?.cad || "", parada: B.parada.trim(), obs: B.obs.trim() };
+      const base = { prodId: p.id, codigo: p.codigo, nombre: p.nombre, um: unidad, umConteo: unidad, conLote: p.lote, lote, loteId: l?.id || 0, reproceso: !!B.reproceso, elab: B.elab, cad: B.reproceso ? "" : B.cad, cadOdoo: l?.cad || "", parada: B.parada.trim(), obs: B.obs.trim() };
       if (editando) {
         await editarConteo(editando.id, { ...base, ...filasParaGuardar()[0], ubicacion: editando.ubicacion, estado: "PENDIENTE", verificadoPor: "" });
         aviso("Conteo corregido");
         location.hash = "#/registros";
         return;
       }
-      const rep = (await conteos.deSesion(S.sesion)).find((c) => c.estado !== "ANULADO" && c.prodId === p.id && normLote(c.lote) === normLote(lote) && c.ubicacion === S.ubicacion && c.parada === base.parada);
+      const rep = (await conteos.deSesion(S.sesion)).find((c) => c.estado !== "ANULADO" && c.prodId === p.id && normLote(c.lote) === normLote(lote) && c.ubicacion === S.ubicacion && c.parada === base.parada && !!c.reproceso === base.reproceso);
       if (rep) {
         const hora = new Date(rep.hora).toLocaleTimeString("es-EC", { hour: "2-digit", minute: "2-digit" });
         const texto = `Ya hay ${num(rep.total)} ${rep.um} de ${lote ? "este lote" : "este producto"} en ${rep.ubicacion}, registrado por ${rep.responsable} a las ${hora}. Si guardas, se SUMA.`;
@@ -403,6 +485,7 @@ function formulario(vista, p) {
     ? el("button", { class: "btn verde grande ancho", onclick: () => guardar(false) }, "Guardar corrección")
     : [el("button", { class: "btn sec grande", onclick: () => guardar(true) }, p.lote ? "Guardar y otro lote" : "Guardar y repetir"), el("button", { class: "btn verde grande", onclick: () => guardar(false) }, "Guardar")]);
   pintarCantidad();
+  pintarRep();
   pintarLote();
   pintarFechas();
   return [cab, secLote, secCalc, secExtra, barra];

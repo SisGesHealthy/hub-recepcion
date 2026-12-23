@@ -44,7 +44,7 @@ export async function pantallaResumen(vista) {
     return el("tr", {}, [
       el("td", {}, [el("b", {}, x.codigo), el("small", {}, x.nombre)]),
       el("td", {}, [x.lote || "–", x.cad.size ? el("small", {}, "cad. " + fechas(x.cad)) : null]),
-      el("td", { class: "n" }, [sin ? "–" : num(x.contado), el("small", {}, x.um)]),
+      el("td", { class: "n" }, [sin ? "–" : num(x.contado), el("small", {}, x.um), x.reproceso ? el("small", {}, `♻️ ${num(x.reproceso)} de reproceso`) : null]),
       ...comparado,
     ]);
   };
@@ -95,15 +95,15 @@ export async function pantallaResumen(vista) {
     const v = visibles();
     if (!v.length) return aviso("No hay filas para exportar", "mal");
     const si = (...c) => (sup ? c : []);
-    const cab = ["Código", "Producto", "Unidad Odoo", "Lote", "Contado", ...si("Odoo", "Diferencia", "% diferencia", "Estado"), "Paquetes", "Mediciones", "Ubicación", "Elaboración", "Caducidad contada", "Caducidad Odoo", "Personas", ...si("Ubicación Odoo")];
+    const cab = ["Código", "Producto", "Unidad Odoo", "Lote", "Contado", "De eso, reproceso", ...si("Odoo", "Diferencia", "% diferencia", "Estado"), "Paquetes", "Mediciones", "Ubicación", "Elaboración", "Caducidad contada", "Caducidad Odoo", "Personas", ...si("Ubicación Odoo")];
     const cons = v.map((x) => {
       const m = x.mediciones;
-      return [x.codigo, x.nombre, x.um, x.lote, m ? x.contado : null, ...si(x.odoo, m ? x.dif : null, m && x.pct != null ? Math.round(x.pct * 1e4) / 100 : null, x.estado), x.paquetes || null, m, [...x.ubicaciones].join(", "), fechas(x.elab), fechas(x.cad), fechaLeible(x.cadOdoo), [...x.equipos].join(" | "), ...si([...x.ubicOdoo].join(", "))];
+      return [x.codigo, x.nombre, x.um, x.lote, m ? x.contado : null, x.reproceso || null, ...si(x.odoo, m ? x.dif : null, m && x.pct != null ? Math.round(x.pct * 1e4) / 100 : null, x.estado), x.paquetes || null, m, [...x.ubicaciones].join(", "), fechas(x.elab), fechas(x.cad), fechaLeible(x.cadOdoo), [...x.equipos].join(" | "), ...si([...x.ubicOdoo].join(", "))];
     });
-    const cabD = ["Hora", "Código", "Producto", "Lote", "Paquetes", "Cada uno trae", "Sueltas", "Contado en", "Cálculo", "Total", "Unidad Odoo", "Ubicación", "Parada", "Elaboración", "Caducidad", "Registró", "Equipo", "Estado", "Observación", "Verificación / anulación"];
+    const cabD = ["Hora", "Código", "Producto", "Lote", "Reproceso", "Paquetes", "Cada uno trae", "Sueltas", "Contado en", "Cálculo", "Total", "Unidad Odoo", "Ubicación", "Parada", "Elaboración", "Caducidad", "Registró", "Equipo", "Estado", "Observación", "Verificación / anulación"];
     const det = (await conteos.deSesion(S.sesion))
       .sort((a, b) => a.hora.localeCompare(b.hora))
-      .map((c) => [cuando(c.hora), c.codigo, c.nombre, c.lote, c.paquetes, c.contenido, c.sueltas, c.umConteo, c.calculo, c.total, c.um, c.ubicacion, c.parada, fechaLeible(c.elab), fechaLeible(c.cad), c.responsable, c.operarios, c.estado, c.obs, c.obsVer]);
+      .map((c) => [cuando(c.hora), c.codigo, c.nombre, c.lote, c.reproceso ? "SI" : "", c.paquetes, c.contenido, c.sueltas, c.umConteo, c.calculo, c.total, c.um, c.ubicacion, c.parada, fechaLeible(c.elab), fechaLeible(c.cad), c.responsable, c.operarios, c.estado, c.obs, c.obsVer]);
     const ancho = (c) => (c === "Producto" ? 42 : ["Personas", "Ubicación Odoo", "Equipo", "Observación", "Verificación / anulación"].includes(c) ? 34 : 16);
     const blob = libro([{ nombre: "Consolidado por lote", filas: [cab, ...cons], anchos: cab.map(ancho) }, { nombre: "Detalle de conteos", filas: [cabD, ...det], anchos: cabD.map(ancho) }]);
     const a = el("a", { href: URL.createObjectURL(blob), download: `${S.sesion.replace(/[\\/:*?"<>|]+/g, "-")}.xlsx` });

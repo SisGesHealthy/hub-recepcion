@@ -87,8 +87,34 @@ export const fechaLeible = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5,
 
 // Lote propio: L + día del año + año + sufijo (L3422615 → 08/12/2026) y
 // fruta: L16226-42 → 11/06/2026 (recepción).
+// ---------- fechas escritas a mano ----------
+// Va poniendo las barras mientras se escribe: 08122026 → 08/12/2026, 8/ → 08/.
+export function conBarras(texto) {
+  const d = String(texto).replace(/(^|\D)(\d)(?=\D)/g, (_, a, b) => `${a}0${b}`).replace(/\D/g, "").slice(0, 8);
+  return [d.slice(0, 2), d.slice(2, 4), d.slice(4)].filter(Boolean).join("/") + (/^\d{1,2}\D$|^\d{1,2}\D\d{1,2}\D$/.test(texto) ? "/" : "");
+}
+// Texto → {iso} | {error} | {} si está vacío. Con `final` (al salir del campo)
+// acepta el año de dos cifras; mientras se escribe aún puede estar incompleto.
+export function leerFecha(texto, final = false) {
+  const t = String(texto ?? "").trim();
+  if (!t) return {};
+  const m = /^(\d{1,2})\D(\d{1,2})\D(\d{4}|\d{2})$/.exec(t) || /^(\d{2})(\d{2})(\d{4}|\d{2})$/.exec(t);
+  if (!m || (m[3].length === 2 && !final)) return { error: "Fecha incompleta: escribe día, mes y año (08/12/2026)" };
+  const [d, mes, a] = [+m[1], +m[2], m[3].length === 2 ? 2000 + +m[3] : +m[3]];
+  const f = new Date(Date.UTC(a, mes - 1, d));
+  if (f.getUTCDate() !== d || f.getUTCMonth() !== mes - 1) return { error: "Esa fecha no existe: revisa el día y el mes" };
+  if (a < 2020 || a > 2040) return { error: "Revisa el año" };
+  return { iso: f.toISOString().slice(0, 10) };
+}
+
+// ---------- reprocesos ----------
+// En Odoo el reproceso es otro producto (REP-PTEC018) y su lote suele llevar REP-.
+export const sinRep = (lote) => normLote(lote).replace(/^REP-?/, "");
+export const esCodigoRep = (codigo) => /^REP-/i.test(codigo || "");
+export const puedeSerReproceso = (p) => esCodigoRep(p.codigo) || /^(PTEC|PTEX|PTPC|PT\d|PULP|SALS|TOPP|SW|FRUTP)/.test(p.codigo) || /^VENTA /.test(p.cat || "");
+
 export function fechaDeLote(lote, hoy) {
-  const m = /^L(\d{3})(\d{2})(\d{2}|-\w+)$/.exec(normLote(lote));
+  const m = /^L(\d{3})(\d{2})(\d{2}|-\w+)$/.exec(sinRep(lote));
   if (!m) return "";
   const dia = +m[1], anio = 2000 + +m[2];
   if (dia < 1 || dia > 366) return "";
@@ -143,7 +169,7 @@ export function consolidar(registros, datos, fuera = []) {
     const p = datos.productos.get(prodId);
     const conLote = p ? p.lote : !!lote;
     const k = prodId + "|" + (conLote ? normLote(lote) : "");
-    if (!filas.has(k)) filas.set(k, { k, prodId, codigo: p?.codigo ?? "", nombre: p?.nombre ?? "", um: p ? nombreUM(p.um) : "", conLote, lote: conLote ? lote || "(sin lote)" : "", contado: 0, mediciones: 0, paquetes: 0, odoo: 0, ubicaciones: new Set(), ubicOdoo: new Set(), equipos: new Set(), elab: new Set(), cad: new Set(), cadOdoo: "", enOdoo: false, rechazado: false });
+    if (!filas.has(k)) filas.set(k, { k, prodId, codigo: p?.codigo ?? "", nombre: p?.nombre ?? "", um: p ? nombreUM(p.um) : "", conLote, lote: conLote ? lote || "(sin lote)" : "", contado: 0, reproceso: 0, mediciones: 0, paquetes: 0, odoo: 0, ubicaciones: new Set(), ubicOdoo: new Set(), equipos: new Set(), elab: new Set(), cad: new Set(), cadOdoo: "", enOdoo: false, rechazado: false });
     return filas.get(k);
   };
   for (const e of datos.existencias) {
@@ -160,6 +186,7 @@ export function consolidar(registros, datos, fuera = []) {
     const f = fila(r.prodId, r.lote);
     if (!f.codigo) (f.codigo = r.codigo), (f.nombre = r.nombre), (f.um = r.um);
     f.contado = redondo(f.contado + r.total);
+    if (r.reproceso) f.reproceso = redondo(f.reproceso + r.total);
     f.mediciones++;
     f.paquetes = redondo(f.paquetes + (r.paquetes || 0));
     if (r.ubicacion) f.ubicaciones.add(r.ubicacion);

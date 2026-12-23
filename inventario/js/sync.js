@@ -26,7 +26,7 @@ export function aLista(c) {
     IdLocal: c.id, CantidadOdooUM: c.total, Unidad: c.um, UnidadConteo: c.umConteo, Sueltas: c.sueltas ?? 0, Calculo: c.calculo,
     FechaElaboracion: dia(c.elab), FechaCaducidad: dia(c.cad), CaducidadOdoo: dia(c.cadOdoo),
     ProductoIdOdoo: c.prodId, LoteIdOdoo: c.loteId || null, LoteEnOdoo: c.conLote ? (c.loteId ? "SI" : "NO") : "NO APLICA",
-    Observacion: c.obs || "", HoraConteo: c.hora, Dispositivo: c.disp,
+    Reproceso: c.reproceso ? "SI" : "NO", Observacion: c.obs || "", HoraConteo: c.hora, Dispositivo: c.disp,
   };
 }
 export function deLista(i) {
@@ -36,7 +36,7 @@ export function deLista(i) {
     conLote: i.LoteEnOdoo !== "NO APLICA", lote: i.LoteEnOdoo === "NO APLICA" ? "" : i.field_2, loteId: i.LoteIdOdoo || 0,
     paquetes: n(i.field_3), contenido: n(i.field_4), sueltas: i.Sueltas || 0, total: i.CantidadOdooUM, calculo: i.Calculo,
     elab: (i.FechaElaboracion || "").slice(0, 10), cad: (i.FechaCaducidad || "").slice(0, 10), cadOdoo: (i.CaducidadOdoo || "").slice(0, 10),
-    parada: i.Parada || "", ubicacion: i.Ubicacion || "", operarios: i.OperariosConteo || "", responsable: i.field_6 || "", obs: i.Observacion || "",
+    parada: i.Parada || "", ubicacion: i.Ubicacion || "", operarios: i.OperariosConteo || "", responsable: i.field_6 || "", reproceso: i.Reproceso === "SI", obs: i.Observacion || "",
     hora: i.HoraConteo, disp: i.Dispositivo, estado: i.EstadoVerificacion || "PENDIENTE", obsVer: i.ObservacionVerificacion || "", verificadoPor: i.VerificadoPor || "",
     spId: i.ID, pend: 0,
   };

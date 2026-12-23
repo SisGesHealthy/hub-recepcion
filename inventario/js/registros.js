@@ -35,7 +35,7 @@ export async function pantallaRegistros(vista) {
     const an = c.estado === "ANULADO";
     const situacion = c.falla ? "⚠ " + c.falla : c.pend ? "⏳ sin subir" : c.estado === "VERIFICADO" ? "✔ verificado" : "✓ subido";
     const cuando = new Date(c.hora).toLocaleString("es-EC", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-    const detalle = [c.lote ? `Lote ${c.lote}` : "Sin lote", c.cad ? `caduca ${fechaLeible(c.cad)}` : "", c.ubicacion, c.parada ? `parada ${c.parada}` : "", c.calculo];
+    const detalle = [c.reproceso ? "♻️ Reproceso" : "", c.lote ? `Lote ${c.lote}` : "Sin lote", c.cad ? `caduca ${fechaLeible(c.cad)}` : "", c.ubicacion, c.parada ? `parada ${c.parada}` : "", c.calculo];
     return el("article", { class: "reg" + (an ? " anulado" : c.estado === "OBSERVADO" ? " observado" : "") }, [
       el("div", { class: "linea" }, [el("b", {}, c.codigo), el("strong", {}, `${num(c.total)} ${c.um}`)]),
       el("div", { class: "reg-nom" }, c.nombre),
