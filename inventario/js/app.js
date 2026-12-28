@@ -15,6 +15,8 @@ const entrar = async (elegir = true) => {
     aviso("No se pudo abrir Microsoft: " + e.message, "mal");
   }
 };
+const franja = el("div", { class: "franja", role: "alert", hidden: true });
+barra.after(franja);
 let refrescar = null;
 let versionNueva = false; // llegó otra versión: se aplica al cambiar de pantalla
 
@@ -149,13 +151,15 @@ async function rutear() {
   }
 }
 
+const sinSenal = (e) => /^Sin (internet|conexión)/.test(e.error);
 function situacion() {
   const e = sync.estado, n = e.pend;
   if (CONFIG.demo) return ["pend", `Prueba · ${n}`];
   if (e.sesionVencida) return ["err", n ? `Entrar · ${n} sin subir` : "Entrar de nuevo"];
   if (e.fallas) return ["err", `⚠ ${n} sin subir`];
+  if (n && e.error && !sinSenal(e)) return ["err", `⚠ ${n} sin subir`];
   if (n) return ["pend", e.subiendo ? `Subiendo ${n}…` : `${n} en el equipo`];
-  if (e.error) return ["gris", /^Sin (internet|conexión)/.test(e.error) ? "Sin internet" : "⚠ Revisar"];
+  if (e.error) return ["gris", sinSenal(e) ? "Sin internet" : "⚠ Revisar"];
   return ["ok", e.subiendo ? "Revisando…" : "✓ Todo subido"];
 }
 function barraSync() {
@@ -164,10 +168,15 @@ function barraSync() {
   const [c, t] = situacion();
   b.className = "sync " + c;
   b.textContent = t;
+  // Conteos detenidos por la sesión: se dice claro y con el botón para resolverlo.
+  const { sesionVencida, pend } = sync.estado;
+  franja.hidden = !(sesionVencida && pend && navigator.onLine);
+  if (!franja.hidden)
+    poner(franja, el("p", {}, [el("b", {}, `${pend} ${pend === 1 ? "conteo no ha subido" : "conteos no han subido"}.`), " Están guardados en este equipo. La sesión de Microsoft venció (dura 24 horas)."]), el("button", { class: "btn verde", onclick: tocarSync }, "Entrar y subir"));
 }
 async function tocarSync() {
   const e = sync.estado;
-  if (e.sesionVencida) return entrar(false);
+  if (e.sesionVencida) return navigator.onLine ? entrar(false) : aviso("Sin internet. Los conteos están guardados; entra cuando haya señal.", "mal");
   if (e.fallas) location.hash = "#/registros";
   await sync.sincronizar();
   const al = new Date(datos.D.generado).toLocaleString("es-EC", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });

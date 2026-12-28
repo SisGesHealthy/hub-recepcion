@@ -35,6 +35,10 @@ small { font-size: 13px; color: var(--gris); }
 .marca span { min-width: 0; }
 .marca b, .marca small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sync { flex: none; max-width: 46vw; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 99px; font-size: 13px; font-weight: 700; }
+.franja { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--rojo-f); color: var(--rojo); font-size: 14px; }
+.franja[hidden] { display: none; }
+.franja p { flex: 1; margin: 0; }
+.franja .btn { flex: none; }
 .sync.ok { background: var(--suave); }
 .sync.pend { background: var(--ambar-f); color: var(--ambar); }
 .sync.err { background: var(--rojo-f); color: var(--rojo); }

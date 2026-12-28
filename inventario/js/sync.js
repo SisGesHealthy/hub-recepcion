@@ -69,8 +69,7 @@ export function sincronizar() {
       estado.subiendo = true;
       avisar();
       const cola = (await conteos.todos()).filter((c) => c.pend).sort((a, b) => a.hora.localeCompare(b.hora));
-      estado.fallas = 0;
-      let corte = null;
+      let corte = null, fallas = 0;
       const trabajador = async () => {
         while (cola.length && !corte) {
           const c = cola.shift();
@@ -81,13 +80,14 @@ export function sincronizar() {
           } catch (e) {
             // 4xx = problema de ESA fila: se anota y siguen las demás. Red o sesión: se detiene.
             if (e.status >= 400 && e.status < 500 && ![401, 403, 408, 429].includes(e.status)) {
-              estado.fallas++;
+              fallas++;
               await conteos.cambiar(c.id, (x) => ({ ...x, falla: e.message }));
             } else corte = e;
           }
         }
       };
       await Promise.all([trabajador(), trabajador(), trabajador()]);
+      estado.fallas = fallas;
       if (corte) throw corte;
       await subirSesiones();
       await bajar();

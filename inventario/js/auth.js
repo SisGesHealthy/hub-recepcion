@@ -4,6 +4,7 @@ import { CONFIG } from "./config.js";
 const SCOPES = [`${CONFIG.sp.host}/AllSites.Write`];
 let app = null, listo = null, cuenta = null;
 export class SesionVencida extends Error {}
+class SinRespuesta extends Error {}
 
 export function iniciar() {
   return (listo ||= (async () => {
@@ -26,10 +27,17 @@ export async function entrar(elegir = true) {
 export async function token() {
   await iniciar();
   if (!cuenta) throw new SesionVencida("Inicia sesión con la cuenta de Microsoft.");
+  let reloj;
   try {
-    return (await app.acquireTokenSilent({ scopes: SCOPES, account: cuenta })).accessToken;
+    // Solo token guardado o de renovación (dura 24 h). El intento extra de MSAL por
+    // iframe aquí nunca funciona: tardaba 10 s y su "timed_out" parecía falta de señal.
+    const pedido = app.acquireTokenSilent({ scopes: SCOPES, account: cuenta, cacheLookupPolicy: msal.CacheLookupPolicy.AccessTokenAndRefreshToken });
+    const limite = new Promise((_, mal) => (reloj = setTimeout(() => mal(new SinRespuesta()), 30000)));
+    return (await Promise.race([pedido, limite])).accessToken;
   } catch (e) {
-    if (!navigator.onLine || /network|fetch|timeout|timed_out/i.test(e.errorCode + e.message)) throw new Error("Sin conexión");
+    if (!navigator.onLine || e instanceof SinRespuesta || /network|fetch|post_request_failed|get_request_failed|endpoints_resolution/i.test(e.errorCode + e.message)) throw new Error("Sin conexión");
     throw new SesionVencida("La sesión de Microsoft venció: toca para volver a entrar.");
+  } finally {
+    clearTimeout(reloj);
   }
 }
