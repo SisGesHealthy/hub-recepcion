@@ -58,8 +58,12 @@ async function subirUno(c) {
 }
 
 let enCurso = null;
+// Dos pestañas abiertas comparten los conteos pendientes: si suben a la vez,
+// ninguna encuentra la fila de la otra y queda repetida. Sube una a la vez; la
+// que espera relee la cola cuando le toca y ya no encuentra lo que se subió.
+const porTurno = (fn) => (navigator.locks ? navigator.locks.request("hub-inventario-subida", fn) : fn());
 export function sincronizar() {
-  return (enCurso ||= (async () => {
+  return (enCurso ||= porTurno(async () => {
     try {
       await contarPend();
       if (CONFIG.demo || !navigator.onLine) {
@@ -103,7 +107,7 @@ export function sincronizar() {
       enCurso = null;
       avisar();
     }
-  })());
+  }));
 }
 
 // Trae lo que registraron los otros equipos en una toma (la actual si no se dice).
