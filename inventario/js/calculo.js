@@ -169,7 +169,7 @@ export function consolidar(registros, datos, fuera = []) {
     const p = datos.productos.get(prodId);
     const conLote = p ? p.lote : !!lote;
     const k = prodId + "|" + (conLote ? normLote(lote) : "");
-    if (!filas.has(k)) filas.set(k, { k, prodId, codigo: p?.codigo ?? "", nombre: p?.nombre ?? "", um: p ? nombreUM(p.um) : "", conLote, lote: conLote ? lote || "(sin lote)" : "", contado: 0, reproceso: 0, mediciones: 0, paquetes: 0, odoo: 0, ubicaciones: new Set(), ubicOdoo: new Set(), tomas: new Set(), equipos: new Set(), elab: new Set(), cad: new Set(), cadOdoo: "", enOdoo: false, rechazado: false });
+    if (!filas.has(k)) filas.set(k, { k, prodId, codigo: p?.codigo ?? "", nombre: p?.nombre ?? "", um: p ? nombreUM(p.um) : "", conLote, lote: conLote ? lote || "(sin lote)" : "", contado: 0, reproceso: 0, mediciones: 0, paquetes: 0, odoo: 0, ubicaciones: new Set(), ubicOdoo: new Set(), tomas: new Set(), obs: new Map(), equipos: new Set(), elab: new Set(), cad: new Set(), cadOdoo: "", enOdoo: false, rechazado: false });
     return filas.get(k);
   };
   for (const e of datos.existencias) {
@@ -190,6 +190,8 @@ export function consolidar(registros, datos, fuera = []) {
     f.mediciones++;
     f.paquetes = redondo(f.paquetes + (r.paquetes || 0));
     if (r.sesion) f.tomas.add(r.sesion);
+    const o = String(r.obs ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+    if (o) f.obs.set(o, (f.obs.get(o) || 0) + 1);
     if (r.ubicacion) f.ubicaciones.add(r.ubicacion);
     if (r.operarios) f.equipos.add(r.operarios);
     if (r.elab) f.elab.add(r.elab);
@@ -205,6 +207,9 @@ export function consolidar(registros, datos, fuera = []) {
     })
     .sort((a, b) => a.codigo.localeCompare(b.codigo) || a.lote.localeCompare(b.lote));
 }
+
+// Observaciones de un lote en una sola celda: "TOMMY (5 conteos) | CADUCADO".
+export const textoObs = (obs) => [...obs].map(([t, n]) => (n > 1 ? `${t} (${n} conteos)` : t)).join(" | ");
 
 // ---------- total de varias tomas ----------
 // Se cuenta una toma por cámara: el total las junta. Entran solas las que

@@ -6,7 +6,7 @@ import { conteos, kv } from "./db.js";
 import { S } from "./estado.js";
 import { D, leerCorte, fijarCorte, datosDeCorte } from "./datos.js";
 import { sesiones, bajarTomas } from "./sync.js";
-import { consolidar, tomasDelTotal, bodegaDe, num, norm, fechaLeible } from "./calculo.js";
+import { consolidar, tomasDelTotal, textoObs, bodegaDe, num, norm, fechaLeible } from "./calculo.js";
 import { libro } from "./xlsx.js";
 
 const f = { q: "", estado: "", fuera: new Set(CONFIG.bodegasFuera) };
@@ -20,6 +20,7 @@ export async function pantallaResumen(vista) {
   // Una toma (la de este equipo) o el total de todas las cámaras.
   let total = sup && (await kv.get("resumen:total", false));
   let elegidas = await kv.get("resumen:tomas", {});
+  f.fuera = new Set(await kv.get("resumen:fuera", CONFIG.bodegasFuera));
   let tomas = [], cuentas = new Map(), falta = "", cargando = false;
   const sumadas = () => (total ? tomas.filter((t) => t.suma).map((t) => t.nombre) : [S.sesion]);
   const registros = async () => (await Promise.all(sumadas().map((n) => conteos.deSesion(n)))).flat();
@@ -29,11 +30,11 @@ export async function pantallaResumen(vista) {
   let datos = datosActuales();
   let filas = [];
   const tabla = el("div", { class: "tabla-caja" }), chips = el("div", { class: "chips" }), info = el("div", { class: "info" }), cajaT = el("div", { class: "info" });
-  const q = el("input", { class: "buscar", type: "search", placeholder: "Código, nombre o lote", value: f.q, "aria-label": "Buscar en el consolidado", oninput: () => ((f.q = q.value), dibujar()) });
+  const q = el("input", { class: "buscar", type: "search", placeholder: "Código, nombre, lote u observación", value: f.q, "aria-label": "Buscar en el consolidado", oninput: () => ((f.q = q.value), dibujar()) });
 
   const visibles = () => {
     const t = norm(f.q).split(/\s+/).filter(Boolean);
-    return filas.filter((x) => (!f.estado || x.estado === f.estado) && t.every((w) => norm(`${x.codigo} ${x.nombre} ${x.lote}`).includes(w)));
+    return filas.filter((x) => (!f.estado || x.estado === f.estado) && t.every((w) => norm(`${x.codigo} ${x.nombre} ${x.lote} ${textoObs(x.obs)}`).includes(w)));
   };
   const calcular = async () => {
     if (cargando) return;
@@ -116,7 +117,7 @@ export async function pantallaResumen(vista) {
         ]
       : [el("td", { class: "n" }, String(x.mediciones))];
     return el("tr", {}, [
-      el("td", {}, [el("b", {}, x.codigo), el("small", {}, x.nombre)]),
+      el("td", {}, [el("b", {}, x.codigo), el("small", {}, x.nombre), x.obs.size ? el("small", {}, "📝 " + textoObs(x.obs)) : null]),
       el("td", {}, [x.lote || "–", x.cad.size ? el("small", {}, "cad. " + fechas(x.cad)) : null, x.tomas.size > 1 ? el("small", {}, `en ${x.tomas.size} tomas`) : null]),
       el("td", { class: "n" }, [sin ? "–" : num(x.contado), el("small", {}, x.um), x.reproceso ? el("small", {}, `♻️ ${num(x.reproceso)} de reproceso`) : null]),
       ...comparado,
@@ -148,11 +149,18 @@ export async function pantallaResumen(vista) {
       aviso("No se pudo fijar: " + e.message, "mal");
     }
   };
+  const nombreB = (b) => CONFIG.nombresBodega[b] || b;
+  // Bodegas de Odoo con existencia: [código, cuántos lotes o productos].
+  const bodegas = () => {
+    const m = new Map();
+    for (const e of datos.existencias) if (Math.abs(e.cant) > 1e-5) m.set(bodegaDe(e.ubic), (m.get(bodegaDe(e.ubic)) || 0) + 1);
+    return [...m].sort((a, b) => nombreB(a[0]).localeCompare(nombreB(b[0])));
+  };
   const pintarInfo = () => {
     if (!sup) return poner(info, el("p", { class: "nota" }, "Suma de todos los paquetes por lote, en la unidad de Odoo."));
-    const bodegas = [...new Set(datos.existencias.map((e) => bodegaDe(e.ubic)))].sort();
     const alternar = (b) => {
       if (!f.fuera.delete(b)) f.fuera.add(b);
+      kv.set("resumen:fuera", [...f.fuera]);
       pintarInfo();
       calcular();
     };
@@ -160,9 +168,11 @@ export async function pantallaResumen(vista) {
       info,
       el("p", { class: "nota" }, corte
         ? `Comparado con la existencia de Odoo de ${cuando(corte.generado)}, fijada por ${corte.quien}.`
-        : `Comparado con la existencia de Odoo del ${cuando(D.generado)}. Se actualiza cada hora: ${total ? "lo que se movió después de contar una cámara sale como diferencia." : "si hay movimientos mientras cuentan, la diferencia cambia. Fija el corte justo antes de empezar."}`),
+        : `Comparado con la existencia de Odoo del ${cuando(D.generado)} (se actualiza cada hora). ${total ? "Lo que se movió después de contar una cámara sale como diferencia." : "Si hay movimientos mientras cuentan, la diferencia cambia. Fija el corte justo antes de empezar."}`),
       el("button", { class: "btn sec chico", onclick: fijar }, corte ? "Cambiar corte" : "📌 Fijar corte de Odoo"),
-      el("details", { class: "ya" }, [el("summary", {}, "Bodegas de Odoo que se comparan"), el("div", { class: "chips" }, bodegas.map((b) => el("button", { class: "chip" + (f.fuera.has(b) ? "" : " on"), onclick: () => alternar(b) }, CONFIG.nombresBodega[b] || b)))])
+      el("b", {}, "Bodegas de Odoo que se comparan"),
+      el("p", { class: "nota" }, "Toca una para incluirla o quitarla. Las que tienen ✕ no se toman en cuenta."),
+      el("div", { class: "chips" }, bodegas().map(([b]) => el("button", { class: "chip" + (f.fuera.has(b) ? "" : " on"), "aria-pressed": String(!f.fuera.has(b)), onclick: () => alternar(b) }, `${f.fuera.has(b) ? "✕" : "✓"} ${nombreB(b)}`)))
     );
   };
   const exportar = async () => {
@@ -176,17 +186,21 @@ export async function pantallaResumen(vista) {
     const v = visibles();
     if (!v.length) return aviso("No hay filas para exportar", "mal");
     const si = (...c) => (sup ? c : []);
-    const cab = ["Código", "Producto", "Unidad Odoo", "Lote", "Contado", "De eso, reproceso", ...si("Odoo", "Diferencia", "% diferencia", "Estado"), "Paquetes", "Mediciones", "Ubicación", "Elaboración", "Caducidad contada", "Caducidad Odoo", "Personas", ...si("Ubicación Odoo"), ...(total ? ["N.º de tomas", "Tomas"] : [])];
+    const cab = ["Código", "Producto", "Unidad Odoo", "Lote", "Contado", "De eso, reproceso", ...si("Odoo", "Diferencia", "% diferencia", "Estado"), "Paquetes", "Mediciones", "Observaciones", "Ubicación", "Elaboración", "Caducidad contada", "Caducidad Odoo", "Personas", ...si("Ubicación Odoo"), ...(total ? ["N.º de tomas", "Tomas"] : [])];
     const cons = v.map((x) => {
       const m = x.mediciones;
-      return [x.codigo, x.nombre, x.um, x.lote, m ? x.contado : null, x.reproceso || null, ...si(x.odoo, m ? x.dif : null, m && x.pct != null ? Math.round(x.pct * 1e4) / 100 : null, x.estado), x.paquetes || null, m, [...x.ubicaciones].join(", "), fechas(x.elab), fechas(x.cad), fechaLeible(x.cadOdoo), [...x.equipos].join(" | "), ...si([...x.ubicOdoo].join(", ")), ...(total ? [x.tomas.size || null, [...x.tomas].join(" | ")] : [])];
+      return [x.codigo, x.nombre, x.um, x.lote, m ? x.contado : null, x.reproceso || null, ...si(x.odoo, m ? x.dif : null, m && x.pct != null ? Math.round(x.pct * 1e4) / 100 : null, x.estado), x.paquetes || null, m, textoObs(x.obs), [...x.ubicaciones].join(", "), fechas(x.elab), fechas(x.cad), fechaLeible(x.cadOdoo), [...x.equipos].join(" | "), ...si([...x.ubicOdoo].join(", ")), ...(total ? [x.tomas.size || null, [...x.tomas].join(" | ")] : [])];
     });
     const cabD = ["Toma", "Hora", "Código", "Producto", "Lote", "Reproceso", "Paquetes", "Cada uno trae", "Sueltas", "Contado en", "Cálculo", "Total", "Unidad Odoo", "Ubicación", "Parada", "Elaboración", "Caducidad", "Registró", "Equipo", "Estado", "Observación", "Verificación / anulación"];
     const det = (await registros())
       .sort((a, b) => a.hora.localeCompare(b.hora))
       .map((c) => [c.sesion, cuando(c.hora), c.codigo, c.nombre, c.lote, c.reproceso ? "SI" : "", c.paquetes, c.contenido, c.sueltas, c.umConteo, c.calculo, c.total, c.um, c.ubicacion, c.parada, fechaLeible(c.elab), fechaLeible(c.cad), c.responsable, c.operarios, c.estado, c.obs, c.obsVer]);
-    const ancho = (c) => (c === "Producto" ? 42 : ["Personas", "Ubicación Odoo", "Toma", "Tomas", "Equipo", "Observación", "Verificación / anulación"].includes(c) ? 34 : 16);
+    const ancho = (c) => (c === "Producto" ? 42 : ["Personas", "Ubicación Odoo", "Toma", "Tomas", "Equipo", "Observación", "Observaciones", "Verificación / anulación"].includes(c) ? 34 : 16);
     const hojas = [{ nombre: "Consolidado por lote", filas: [cab, ...cons], anchos: cab.map(ancho) }, { nombre: "Detalle de conteos", filas: [cabD, ...det], anchos: cabD.map(ancho) }];
+    if (sup) {
+      const cabB = ["Bodega de Odoo", "Código", "Se compara", "Existencias (lotes o productos)"];
+      hojas.push({ nombre: "Bodegas de Odoo", anchos: [34, 16, 16, 34], filas: [cabB, ...bodegas().map(([b, n]) => [nombreB(b), b, f.fuera.has(b) ? "NO" : "SI", n])] });
+    }
     if (total) {
       const cabT = ["Toma", "Desde", "Sumada", "Conteos válidos", "Último conteo"];
       hojas.push({ nombre: "Tomas", anchos: cabT.map(ancho), filas: [cabT, ...tomas.map((t) => {

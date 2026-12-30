@@ -57,4 +57,8 @@ const tt = c.consolidar([{ prodId: 1, lote: "L3422615", total: 90, sesion: "C1" 
 assert.deepEqual([tt.contado, tt.estado, tt.tomas.size], [150, "Cuadra", 2]);
 const tm = c.tomasDelTotal([{ nombre: "b", inicio: "2026-12-29" }, { nombre: "a", inicio: "2026-12-17" }, { nombre: "nov", inicio: "2026-11-30" }, { nombre: "2025", inicio: "2025-12-30" }], { b: false });
 assert.deepEqual(tm.map((x) => [x.nombre, x.suma]), [["b", false], ["a", true], ["nov", false]]);
+// observaciones: se agrupan las iguales y no entran las de conteos anulados
+const ob = c.consolidar([{ prodId: 1, lote: "A", total: 1, obs: "Tommy" }, { prodId: 1, lote: "A", total: 1, obs: " TOMMY " }, { prodId: 1, lote: "A", total: 1, obs: "Caducado" }, { prodId: 1, lote: "A", total: 1 }, { prodId: 1, lote: "A", total: 1, obs: "mal", estado: "ANULADO" }], datos).find((x) => x.lote === "A");
+assert.equal(c.textoObs(c.consolidar([], datos)[0].obs), "");
+assert.equal(c.textoObs(ob.obs), "TOMMY (2 conteos) | CADUCADO");
 console.log("pruebas OK");
