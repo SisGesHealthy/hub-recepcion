@@ -169,7 +169,7 @@ export function consolidar(registros, datos, fuera = []) {
     const p = datos.productos.get(prodId);
     const conLote = p ? p.lote : !!lote;
     const k = prodId + "|" + (conLote ? normLote(lote) : "");
-    if (!filas.has(k)) filas.set(k, { k, prodId, codigo: p?.codigo ?? "", nombre: p?.nombre ?? "", um: p ? nombreUM(p.um) : "", conLote, lote: conLote ? lote || "(sin lote)" : "", contado: 0, reproceso: 0, mediciones: 0, paquetes: 0, odoo: 0, ubicaciones: new Set(), ubicOdoo: new Set(), equipos: new Set(), elab: new Set(), cad: new Set(), cadOdoo: "", enOdoo: false, rechazado: false });
+    if (!filas.has(k)) filas.set(k, { k, prodId, codigo: p?.codigo ?? "", nombre: p?.nombre ?? "", um: p ? nombreUM(p.um) : "", conLote, lote: conLote ? lote || "(sin lote)" : "", contado: 0, reproceso: 0, mediciones: 0, paquetes: 0, odoo: 0, ubicaciones: new Set(), ubicOdoo: new Set(), tomas: new Set(), equipos: new Set(), elab: new Set(), cad: new Set(), cadOdoo: "", enOdoo: false, rechazado: false });
     return filas.get(k);
   };
   for (const e of datos.existencias) {
@@ -189,6 +189,7 @@ export function consolidar(registros, datos, fuera = []) {
     if (r.reproceso) f.reproceso = redondo(f.reproceso + r.total);
     f.mediciones++;
     f.paquetes = redondo(f.paquetes + (r.paquetes || 0));
+    if (r.sesion) f.tomas.add(r.sesion);
     if (r.ubicacion) f.ubicaciones.add(r.ubicacion);
     if (r.operarios) f.equipos.add(r.operarios);
     if (r.elab) f.elab.add(r.elab);
@@ -203,6 +204,15 @@ export function consolidar(registros, datos, fuera = []) {
       return { ...f, dif, pct: f.odoo ? dif / f.odoo : null, estado };
     })
     .sort((a, b) => a.codigo.localeCompare(b.codigo) || a.lote.localeCompare(b.lote));
+}
+
+// ---------- total de varias tomas ----------
+// Se cuenta una toma por cámara: el total las junta. Entran solas las que
+// empezaron hasta 20 días antes de la más reciente (las del inventario anterior
+// quedan sin marcar); `elegidas` guarda lo que el supervisor cambió a mano.
+export function tomasDelTotal(lista, elegidas = {}, dias = 20) {
+  const ultima = lista.reduce((m, s) => (s.inicio > m ? s.inicio : m), "");
+  return lista.filter((s) => s.inicio >= (ultima && sumarDias(ultima, -90))).map((s) => ({ ...s, suma: elegidas[s.nombre] ?? s.inicio >= sumarDias(ultima, -dias) }));
 }
 
 // Dos lotes que difieren en un solo carácter (cambiado, de más, de menos) o en

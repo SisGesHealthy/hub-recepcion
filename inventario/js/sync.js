@@ -106,9 +106,9 @@ export function sincronizar() {
   })());
 }
 
-// Trae lo que registraron los otros equipos en la sesión actual.
-async function bajar() {
-  const ses = await kv.get("sesion");
+// Trae lo que registraron los otros equipos en una toma (la actual si no se dice).
+async function bajar(ses) {
+  ses ||= await kv.get("sesion");
   if (!ses) return;
   const k = "bajada:" + ses;
   const desde = await kv.get(k);
@@ -124,17 +124,33 @@ async function bajar() {
   if (nuevos) avisar(true);
 }
 
+// Para el total: trae todas las tomas pedidas. Falla si alguna no se pudo leer,
+// así un total incompleto nunca se muestra como completo.
+export async function bajarTomas(nombres) {
+  if (CONFIG.demo) return;
+  if (!navigator.onLine) throw new Error("Sin internet");
+  const cola = [...nombres];
+  const uno = async () => {
+    while (cola.length) await bajar(cola.shift());
+  };
+  await Promise.all([uno(), uno(), uno(), uno()]);
+  if (estado.listaVieja) throw new Error(estado.listaVieja);
+}
+
 // ---------- sesiones de inventario ----------
-export async function sesiones() {
+export async function sesiones(conCerradas = false) {
   let remotas = null;
   if (!CONFIG.demo && navigator.onLine)
     try {
-      remotas = (await sp.items(CONFIG.sp.sesiones, { filtro: "field_3 eq 'ABIERTA'" })).filter((s) => s.Title).map((s) => ({ nombre: s.Title, inicio: (s.field_1 || s.Created).slice(0, 10) }));
+      remotas = (await sp.items(CONFIG.sp.sesiones)).filter((s) => s.Title).map((s) => ({ nombre: s.Title, inicio: (s.field_1 || s.Created).slice(0, 10), cerrada: s.field_3 !== "ABIERTA" }));
       await kv.set("sesiones", remotas);
-    } catch {}
+      estado.listaVieja = "";
+    } catch (e) {
+      estado.listaVieja = e.message; // se usa la lista guardada; el total lo avisa
+    }
   const propias = await kv.get("sesiones:nuevas", []);
   const todas = [...(remotas || (await kv.get("sesiones", []))), ...propias];
-  return [...new Map(todas.map((s) => [s.nombre, s])).values()].sort((a, b) => b.inicio.localeCompare(a.inicio));
+  return [...new Map(todas.filter((s) => conCerradas || !s.cerrada).map((s) => [s.nombre, s])).values()].sort((a, b) => b.inicio.localeCompare(a.inicio));
 }
 // Se puede crear sin señal: el nombre es la clave y varios equipos con el mismo
 // nombre terminan en la misma sesión.

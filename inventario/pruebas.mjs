@@ -52,4 +52,9 @@ assert.deepEqual(c.leerFecha(""), {});
 // reprocesos
 assert.equal(c.fechaDeLote("REP-L2442615", "2026-12-23"), c.fechaDeLote("L2442615", "2026-12-23"));
 assert.ok(c.puedeSerReproceso({ codigo: "PTEC018" }) && !c.puedeSerReproceso({ codigo: "MP00024", cat: "MATERIA PRIMA / FRUTA" }));
+// total de varias tomas
+const tt = c.consolidar([{ prodId: 1, lote: "L3422615", total: 90, sesion: "C1" }, { prodId: 1, lote: "L3422615", total: 60, sesion: "C2" }], datos, ["CSG"]).find((x) => x.lote === "L3422615");
+assert.deepEqual([tt.contado, tt.estado, tt.tomas.size], [150, "Cuadra", 2]);
+const tm = c.tomasDelTotal([{ nombre: "b", inicio: "2026-12-29" }, { nombre: "a", inicio: "2026-12-17" }, { nombre: "nov", inicio: "2026-11-30" }, { nombre: "2025", inicio: "2025-12-30" }], { b: false });
+assert.deepEqual(tm.map((x) => [x.nombre, x.suma]), [["b", false], ["a", true], ["nov", false]]);
 console.log("pruebas OK");

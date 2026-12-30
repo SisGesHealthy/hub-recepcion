@@ -2,10 +2,11 @@
 // supervisores, lo compara con la existencia de Odoo en la misma unidad.
 import { CONFIG } from "./config.js";
 import { el, poner, aviso, confirmar } from "./ui.js";
-import { conteos } from "./db.js";
+import { conteos, kv } from "./db.js";
 import { S } from "./estado.js";
 import { D, leerCorte, fijarCorte, datosDeCorte } from "./datos.js";
-import { consolidar, bodegaDe, num, norm, fechaLeible } from "./calculo.js";
+import { sesiones, bajarTomas } from "./sync.js";
+import { consolidar, tomasDelTotal, bodegaDe, num, norm, fechaLeible } from "./calculo.js";
 import { libro } from "./xlsx.js";
 
 const f = { q: "", estado: "", fuera: new Set(CONFIG.bodegasFuera) };
@@ -16,11 +17,18 @@ const fechas = (s) => [...s].map(fechaLeible).join(", ");
 
 export async function pantallaResumen(vista) {
   const sup = CONFIG.demo || CONFIG.supervisores.includes(S.usuario?.correo);
-  let corte = sup ? await leerCorte(S.sesion) : null;
+  // Una toma (la de este equipo) o el total de todas las cámaras.
+  let total = sup && (await kv.get("resumen:total", false));
+  let elegidas = await kv.get("resumen:tomas", {});
+  let tomas = [], cuentas = new Map(), falta = "", cargando = false;
+  const sumadas = () => (total ? tomas.filter((t) => t.suma).map((t) => t.nombre) : [S.sesion]);
+  const registros = async () => (await Promise.all(sumadas().map((n) => conteos.deSesion(n)))).flat();
+  const claveCorte = () => (total ? `Total ${tomas[0]?.inicio.slice(0, 7) || ""}` : S.sesion);
+  let corte = null;
   const datosActuales = () => (sup ? datosDeCorte(corte) : { ...D, existencias: [] });
   let datos = datosActuales();
   let filas = [];
-  const tabla = el("div", { class: "tabla-caja" }), chips = el("div", { class: "chips" }), info = el("div", { class: "info" });
+  const tabla = el("div", { class: "tabla-caja" }), chips = el("div", { class: "chips" }), info = el("div", { class: "info" }), cajaT = el("div", { class: "info" });
   const q = el("input", { class: "buscar", type: "search", placeholder: "Código, nombre o lote", value: f.q, "aria-label": "Buscar en el consolidado", oninput: () => ((f.q = q.value), dibujar()) });
 
   const visibles = () => {
@@ -28,9 +36,75 @@ export async function pantallaResumen(vista) {
     return filas.filter((x) => (!f.estado || x.estado === f.estado) && t.every((w) => norm(`${x.codigo} ${x.nombre} ${x.lote}`).includes(w)));
   };
   const calcular = async () => {
+    if (cargando) return;
     datos = datosActuales();
-    filas = consolidar(await conteos.deSesion(S.sesion), datos, [...f.fuera]);
+    filas = consolidar(await registros(), datos, [...f.fuera]);
+    if (total) {
+      cuentas = new Map(await Promise.all(tomas.map(async (t) => [t.nombre, (await conteos.deSesion(t.nombre)).filter((c) => c.estado !== "ANULADO")])));
+      pintarTomas();
+    }
     dibujar();
+  };
+  // Trae lo último de cada toma. Si algo no se pudo leer, se avisa en rojo.
+  const traer = async () => {
+    try {
+      tomas = tomasDelTotal(await sesiones(true), elegidas);
+      await bajarTomas(tomas.map((t) => t.nombre));
+      falta = "";
+    } catch (e) {
+      falta = e.message;
+    }
+  };
+  const cargar = async () => {
+    cargando = true;
+    if (total) {
+      poner(chips);
+      poner(info);
+      poner(tabla, el("p", { class: "nota" }, "Juntando todas las tomas…"));
+      pintarTomas();
+      await traer();
+    }
+    corte = sup ? await leerCorte(claveCorte()) : null;
+    cargando = false;
+    datos = datosActuales();
+    pintarTomas();
+    pintarInfo();
+    await calcular();
+  };
+  const pintarTomas = () => {
+    if (!sup) return;
+    const modo = (t) => {
+      if (cargando || t === total) return;
+      total = t;
+      kv.set("resumen:total", t);
+      cargar();
+    };
+    const marcar = async (t) => {
+      t.suma = !t.suma;
+      await kv.set("resumen:tomas", (elegidas = { ...elegidas, [t.nombre]: t.suma }));
+      calcular();
+    };
+    const abierto = cajaT.querySelector("details")?.open;
+    const n = tomas.filter((t) => t.suma).length;
+    poner(
+      cajaT,
+      el("div", { class: "chips" }, [
+        el("button", { class: "chip" + (total ? "" : " on"), "aria-pressed": String(!total), onclick: () => modo(false) }, "Solo esta toma"),
+        el("button", { class: "chip" + (total ? " on" : ""), "aria-pressed": String(total), onclick: () => modo(true) }, "Total de todas las tomas"),
+      ]),
+      total && falta ? el("p", { class: "alerta" }, `El total puede estar incompleto: no se pudo traer lo último de las tomas (${falta}).`) : null,
+      total && !cargando
+        ? el("details", { class: "ya", open: abierto }, [
+            el("summary", {}, `Suma ${n} de ${tomas.length} tomas · ${tomas.reduce((a, t) => a + (t.suma ? cuentas.get(t.nombre)?.length || 0 : 0), 0)} conteos`),
+            tomas.map((t) => {
+              const cs = cuentas.get(t.nombre) || [];
+              const ult = cs.reduce((m, c) => (c.hora > m ? c.hora : m), "");
+              return el("label", { class: "check" }, [el("input", { type: "checkbox", checked: t.suma, onchange: () => marcar(t) }), el("span", {}, [t.nombre, el("small", { class: "nota" }, cs.length ? ` · ${cs.length} ${cs.length === 1 ? "conteo" : "conteos"}, último ${cuando(ult)}` : " · sin conteos válidos")])]);
+            }),
+            el("p", { class: "nota" }, "Incluye lo que cada equipo ya subió. Los conteos anulados no suman."),
+          ])
+        : null
+    );
   };
   const fila = (x) => {
     const sin = x.estado === "Sin contar";
@@ -43,7 +117,7 @@ export async function pantallaResumen(vista) {
       : [el("td", { class: "n" }, String(x.mediciones))];
     return el("tr", {}, [
       el("td", {}, [el("b", {}, x.codigo), el("small", {}, x.nombre)]),
-      el("td", {}, [x.lote || "–", x.cad.size ? el("small", {}, "cad. " + fechas(x.cad)) : null]),
+      el("td", {}, [x.lote || "–", x.cad.size ? el("small", {}, "cad. " + fechas(x.cad)) : null, x.tomas.size > 1 ? el("small", {}, `en ${x.tomas.size} tomas`) : null]),
       el("td", { class: "n" }, [sin ? "–" : num(x.contado), el("small", {}, x.um), x.reproceso ? el("small", {}, `♻️ ${num(x.reproceso)} de reproceso`) : null]),
       ...comparado,
     ]);
@@ -66,7 +140,7 @@ export async function pantallaResumen(vista) {
     const texto = `La comparación usará la existencia de Odoo de ${cuando(D.generado)}, aunque después haya movimientos. Hazlo justo antes de empezar a contar.${corte ? " Reemplaza el corte anterior." : ""}`;
     if (!(await confirmar(corte ? "Cambiar el corte" : "Fijar el corte", texto, "Fijar"))) return;
     try {
-      corte = await fijarCorte(S.sesion, S.usuario?.nombre || "");
+      corte = await fijarCorte(claveCorte(), S.usuario?.nombre || "");
       await calcular();
       pintarInfo();
       aviso("Corte fijado");
@@ -86,34 +160,49 @@ export async function pantallaResumen(vista) {
       info,
       el("p", { class: "nota" }, corte
         ? `Comparado con la existencia de Odoo de ${cuando(corte.generado)}, fijada por ${corte.quien}.`
-        : `Comparado con Odoo a las ${cuando(D.generado)}. Se actualiza cada hora: si hay movimientos mientras cuentan, la diferencia cambia. Fija el corte justo antes de empezar.`),
+        : `Comparado con la existencia de Odoo del ${cuando(D.generado)}. Se actualiza cada hora: ${total ? "lo que se movió después de contar una cámara sale como diferencia." : "si hay movimientos mientras cuentan, la diferencia cambia. Fija el corte justo antes de empezar."}`),
       el("button", { class: "btn sec chico", onclick: fijar }, corte ? "Cambiar corte" : "📌 Fijar corte de Odoo"),
       el("details", { class: "ya" }, [el("summary", {}, "Bodegas de Odoo que se comparan"), el("div", { class: "chips" }, bodegas.map((b) => el("button", { class: "chip" + (f.fuera.has(b) ? "" : " on"), onclick: () => alternar(b) }, CONFIG.nombresBodega[b] || b)))])
     );
   };
   const exportar = async () => {
+    if (cargando) return aviso("Espera a que termine de juntar las tomas", "mal");
+    if (total) {
+      aviso("Trayendo lo último de cada toma…");
+      await traer();
+      await calcular();
+      if (falta && !(await confirmar("Total incompleto", `No se pudo traer lo último de todas las tomas (${falta}). El Excel saldría con lo que hay en este equipo.`, "Descargar así"))) return;
+    }
     const v = visibles();
     if (!v.length) return aviso("No hay filas para exportar", "mal");
     const si = (...c) => (sup ? c : []);
-    const cab = ["Código", "Producto", "Unidad Odoo", "Lote", "Contado", "De eso, reproceso", ...si("Odoo", "Diferencia", "% diferencia", "Estado"), "Paquetes", "Mediciones", "Ubicación", "Elaboración", "Caducidad contada", "Caducidad Odoo", "Personas", ...si("Ubicación Odoo")];
+    const cab = ["Código", "Producto", "Unidad Odoo", "Lote", "Contado", "De eso, reproceso", ...si("Odoo", "Diferencia", "% diferencia", "Estado"), "Paquetes", "Mediciones", "Ubicación", "Elaboración", "Caducidad contada", "Caducidad Odoo", "Personas", ...si("Ubicación Odoo"), ...(total ? ["N.º de tomas", "Tomas"] : [])];
     const cons = v.map((x) => {
       const m = x.mediciones;
-      return [x.codigo, x.nombre, x.um, x.lote, m ? x.contado : null, x.reproceso || null, ...si(x.odoo, m ? x.dif : null, m && x.pct != null ? Math.round(x.pct * 1e4) / 100 : null, x.estado), x.paquetes || null, m, [...x.ubicaciones].join(", "), fechas(x.elab), fechas(x.cad), fechaLeible(x.cadOdoo), [...x.equipos].join(" | "), ...si([...x.ubicOdoo].join(", "))];
+      return [x.codigo, x.nombre, x.um, x.lote, m ? x.contado : null, x.reproceso || null, ...si(x.odoo, m ? x.dif : null, m && x.pct != null ? Math.round(x.pct * 1e4) / 100 : null, x.estado), x.paquetes || null, m, [...x.ubicaciones].join(", "), fechas(x.elab), fechas(x.cad), fechaLeible(x.cadOdoo), [...x.equipos].join(" | "), ...si([...x.ubicOdoo].join(", ")), ...(total ? [x.tomas.size || null, [...x.tomas].join(" | ")] : [])];
     });
-    const cabD = ["Hora", "Código", "Producto", "Lote", "Reproceso", "Paquetes", "Cada uno trae", "Sueltas", "Contado en", "Cálculo", "Total", "Unidad Odoo", "Ubicación", "Parada", "Elaboración", "Caducidad", "Registró", "Equipo", "Estado", "Observación", "Verificación / anulación"];
-    const det = (await conteos.deSesion(S.sesion))
+    const cabD = ["Toma", "Hora", "Código", "Producto", "Lote", "Reproceso", "Paquetes", "Cada uno trae", "Sueltas", "Contado en", "Cálculo", "Total", "Unidad Odoo", "Ubicación", "Parada", "Elaboración", "Caducidad", "Registró", "Equipo", "Estado", "Observación", "Verificación / anulación"];
+    const det = (await registros())
       .sort((a, b) => a.hora.localeCompare(b.hora))
-      .map((c) => [cuando(c.hora), c.codigo, c.nombre, c.lote, c.reproceso ? "SI" : "", c.paquetes, c.contenido, c.sueltas, c.umConteo, c.calculo, c.total, c.um, c.ubicacion, c.parada, fechaLeible(c.elab), fechaLeible(c.cad), c.responsable, c.operarios, c.estado, c.obs, c.obsVer]);
-    const ancho = (c) => (c === "Producto" ? 42 : ["Personas", "Ubicación Odoo", "Equipo", "Observación", "Verificación / anulación"].includes(c) ? 34 : 16);
-    const blob = libro([{ nombre: "Consolidado por lote", filas: [cab, ...cons], anchos: cab.map(ancho) }, { nombre: "Detalle de conteos", filas: [cabD, ...det], anchos: cabD.map(ancho) }]);
-    const a = el("a", { href: URL.createObjectURL(blob), download: `${S.sesion.replace(/[\\/:*?"<>|]+/g, "-")}.xlsx` });
+      .map((c) => [c.sesion, cuando(c.hora), c.codigo, c.nombre, c.lote, c.reproceso ? "SI" : "", c.paquetes, c.contenido, c.sueltas, c.umConteo, c.calculo, c.total, c.um, c.ubicacion, c.parada, fechaLeible(c.elab), fechaLeible(c.cad), c.responsable, c.operarios, c.estado, c.obs, c.obsVer]);
+    const ancho = (c) => (c === "Producto" ? 42 : ["Personas", "Ubicación Odoo", "Toma", "Tomas", "Equipo", "Observación", "Verificación / anulación"].includes(c) ? 34 : 16);
+    const hojas = [{ nombre: "Consolidado por lote", filas: [cab, ...cons], anchos: cab.map(ancho) }, { nombre: "Detalle de conteos", filas: [cabD, ...det], anchos: cabD.map(ancho) }];
+    if (total) {
+      const cabT = ["Toma", "Desde", "Sumada", "Conteos válidos", "Último conteo"];
+      hojas.push({ nombre: "Tomas", anchos: cabT.map(ancho), filas: [cabT, ...tomas.map((t) => {
+        const cs = cuentas.get(t.nombre) || [];
+        return [t.nombre, fechaLeible(t.inicio), t.suma ? "SI" : "NO", cs.length, cs.length ? cuando(cs.reduce((m, c) => (c.hora > m ? c.hora : m), "")) : ""];
+      })] });
+    }
+    const blob = libro(hojas);
+    const archivo = total ? `Inventario total ${cuando(new Date().toISOString())}` : S.sesion;
+    const a = el("a", { href: URL.createObjectURL(blob), download: `${archivo.replace(/[\\/:*?"<>|]+/g, "-")}.xlsx` });
     document.body.append(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   };
-  poner(vista, el("section", { class: "tarjeta" }, [el("div", { class: "linea" }, [el("h3", {}, "Consolidado por lote"), el("button", { class: "btn verde chico", onclick: exportar }, "⬇ Excel")]), info, q, chips]), tabla);
-  pintarInfo();
-  await calcular();
+  poner(vista, el("section", { class: "tarjeta" }, [el("div", { class: "linea" }, [el("h3", {}, "Consolidado por lote"), el("button", { class: "btn verde chico", onclick: exportar }, "⬇ Excel")]), cajaT, info, q, chips]), tabla);
+  await cargar();
   return calcular;
 }
